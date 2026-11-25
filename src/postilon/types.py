@@ -76,6 +76,8 @@ class SendEmailParams(_SendEmailRequired, total=False):
     headers: Dict[str, str]
     tags: List[Tag]
     scheduled_at: str
+    stream: str
+    """The sending stream. Left out: the API key's stream, else ``transactional``."""
 
 
 SendEmailResponse = TypedDict(
@@ -102,12 +104,14 @@ _SendBatchRequired = TypedDict("_SendBatchRequired", {"from": str, "batch": List
 
 
 class SendBatchParams(_SendBatchRequired, total=False):
-    """``batch`` holds 1 to 100 emails, each with its own recipient and variables."""
+    """``batch`` holds 1 to 100 emails, each with its own recipient and variables, all sent in
+    one ``stream``."""
 
     subject: str
     html: str
     text: str
     template_id: str
+    stream: str
 
 
 class SendBatchResponse(TypedDict):
@@ -147,6 +151,7 @@ Email = TypedDict(
         "environment": Literal["live", "test"],
         "transport": Literal["rest_api", "rest_api_batch", "smtp_relay"],
         "source": Literal["api", "smtp"],
+        "stream": str,
         "credits_used": int,
         "dkim_signed": bool,
         "events": List[EmailEvent],
@@ -276,12 +281,47 @@ class Suppression(TypedDict, total=False):
     workspace_id: str
     email_address: str
     reason: Literal["hard_bounce", "complaint", "unsubscribe", "manual"]
+    stream: str
+    """The stream it applies to; left out for every stream."""
     source_email_id: str
     created_at: str
 
 
-class CreateSuppressionParams(TypedDict):
+class _CreateSuppressionRequired(TypedDict):
     email_address: str
+
+
+class CreateSuppressionParams(_CreateSuppressionRequired, total=False):
+    """``reason`` defaults to ``manual``; without ``stream`` the address is suppressed in every stream."""
+
+    reason: Literal["hard_bounce", "complaint", "unsubscribe", "manual"]
+    stream: str
+
+
+# Streams
+
+
+class Stream(TypedDict):
+    """A sending stream: a kind of email, such as receipts, with its own suppressions."""
+
+    name: str
+    """1 to 32 lowercase letters, digits or hyphens."""
+    description: str
+    default: bool
+    """True for ``transactional``, which cannot be changed or deleted."""
+    created_at: str
+
+
+class _CreateStreamRequired(TypedDict):
+    name: str
+
+
+class CreateStreamParams(_CreateStreamRequired, total=False):
+    description: str
+
+
+class UpdateStreamParams(TypedDict):
+    description: str
 
 
 # Inbound
@@ -391,7 +431,7 @@ class WebhookDelivery(TypedDict, total=False):
 
 class WebhookEvent(TypedDict):
     """The JSON body Postilon posts to a webhook endpoint. ``data`` depends on ``type``: an email
-    event carries ``email_id``, ``recipient`` and ``status``; ``email.received`` carries the
+    event carries ``email_id``, ``recipient``, ``status`` and ``stream``; ``email.received`` carries the
     received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …)."""
 
     id: str

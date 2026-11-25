@@ -78,6 +78,7 @@ class ClientTest(unittest.TestCase):
             "html": "<p>Grüße 🎉</p>",
             "attachments": [{"filename": "a.pdf", "content_type": "application/pdf", "content": "JVBERi0="}, {"file_id": "file_1"}],
             "variables": {"name": "Jane"},
+            "stream": "receipts",
         }
         res = self.client.emails.send(params, idempotency_key="receipt-order-123")  # type: ignore[arg-type]
         self.assertEqual(res, accepted)
@@ -86,7 +87,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertTrue(call["headers"]["user-agent"].startswith("postilon-python/"))
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.1.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -94,11 +95,11 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("idempotency-key", self.api.calls[0]["headers"])
 
     def test_get_sends_no_body_and_builds_list_queries(self) -> None:
-        self.client.emails.list(status="bounced", q="jane", source="api", days=7, limit=50, offset=100)
+        self.client.emails.list(status="bounced", q="jane", source="api", stream="receipts", days=7, limit=50, offset=100)
         [call] = self.api.calls
         self.assertEqual((call["method"], call["path"], call["body"]), ("GET", "/v1/emails", None))
         self.assertNotIn("content-type", call["headers"])
-        self.assertEqual(call["query"], {"status": "bounced", "q": "jane", "source": "api", "days": "7", "limit": "50", "offset": "100"})
+        self.assertEqual(call["query"], {"status": "bounced", "q": "jane", "source": "api", "stream": "receipts", "days": "7", "limit": "50", "offset": "100"})
 
     def test_omits_unset_query_parameters(self) -> None:
         self.client.webhooks.list_deliveries(limit=10)
@@ -115,7 +116,7 @@ class ClientTest(unittest.TestCase):
     def test_routes(self) -> None:
         c = self.client
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
-            (lambda: c.emails.send_batch({"from": "a@acme.com", "batch": [{"to": "b@example.com"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "batch": [{"to": "b@example.com"}]}),
+            (lambda: c.emails.send_batch({"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
             (lambda: c.domains.create({"domain_name": "acme.com"}), "POST", "/v1/domains", {"domain_name": "acme.com"}),
             (lambda: c.domains.list(), "GET", "/v1/domains", None),
@@ -133,6 +134,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.files.delete("file_1"), "DELETE", "/v1/files/file_1", None),
             (lambda: c.suppressions.list(offset=100), "GET", "/v1/suppressions?offset=100", None),
             (lambda: c.suppressions.create({"email_address": "jane@example.com"}), "POST", "/v1/suppressions", {"email_address": "jane@example.com"}),
+            (lambda: c.suppressions.create({"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}), "POST", "/v1/suppressions", {"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}),
             (lambda: c.suppressions.delete("sup_1"), "DELETE", "/v1/suppressions/sup_1", None),
             (lambda: c.webhooks.create({"url": "https://acme.com/hook", "subscribed_events": ["email.received"]}), "POST", "/v1/webhooks", {"url": "https://acme.com/hook", "subscribed_events": ["email.received"]}),
             (lambda: c.webhooks.list(), "GET", "/v1/webhooks", None),
@@ -143,6 +145,11 @@ class ClientTest(unittest.TestCase):
             (lambda: c.webhooks.list_event_types(), "GET", "/v1/webhooks/events", None),
             (lambda: c.webhooks.list_deliveries(webhook_id="wh_1"), "GET", "/v1/webhooks/deliveries?webhook_id=wh_1", None),
             (lambda: c.webhooks.replay_delivery("whd_1"), "POST", "/v1/webhooks/deliveries/whd_1/replay", None),
+            (lambda: c.streams.list(), "GET", "/v1/streams", None),
+            (lambda: c.streams.create({"name": "receipts", "description": "Order receipts"}), "POST", "/v1/streams", {"name": "receipts", "description": "Order receipts"}),
+            (lambda: c.streams.get("receipts"), "GET", "/v1/streams/receipts", None),
+            (lambda: c.streams.update("receipts", {"description": "Receipts and invoices"}), "PATCH", "/v1/streams/receipts", {"description": "Receipts and invoices"}),
+            (lambda: c.streams.delete("receipts"), "DELETE", "/v1/streams/receipts", None),
             (lambda: c.inbound.list(q="order", limit=10), "GET", "/v1/inbound?q=order&limit=10", None),
             (lambda: c.inbound.get("inb_1"), "GET", "/v1/inbound/inb_1", None),
         ]
@@ -193,6 +200,20 @@ class ErrorTest(unittest.TestCase):
             self.send()
         err = ctx.exception
         self.assertEqual((err.status, err.code, err.message, str(err), err.rate_limit_reset), (403, "domain_not_verified", msg, msg, None))
+
+    def test_stream_errors(self) -> None:
+        cases: List[Tuple[int, str, Callable[[], Any]]] = [
+            (403, "stream_restricted", lambda: self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "subject": "s", "stream": "newsletter"})),
+            (409, "stream_exists", lambda: self.client.streams.create({"name": "receipts"})),
+            (409, "stream_in_use", lambda: self.client.streams.delete("receipts")),
+        ]
+        for status, code, invoke in cases:
+            with self.subTest(code):
+                error = json_response(status, {"error": {"code": code, "message": "Refused."}})
+                self.api.respond = lambda call: error
+                with self.assertRaises(PostilonError) as ctx:
+                    invoke()
+                self.assertEqual((ctx.exception.status, ctx.exception.code), (status, code))
 
     def test_rate_limit_reset_on_429(self) -> None:
         self.api.respond = lambda call: json_response(429, {"error": {"code": "rate_limit_exceeded", "message": "Slow down."}}, {"X-RateLimit-Reset": "1761386404"})

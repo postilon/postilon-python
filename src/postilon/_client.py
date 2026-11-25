@@ -8,6 +8,7 @@ from ._errors import error_from_response
 from ._signature import verify_webhook_signature
 from .types import (
     CreateDomainParams,
+    CreateStreamParams,
     CreateSuppressionParams,
     CreateTemplateParams,
     CreateWebhookParams,
@@ -22,9 +23,11 @@ from .types import (
     SendBatchResponse,
     SendEmailParams,
     SendEmailResponse,
+    Stream,
     Suppression,
     Template,
     UpdateDomainParams,
+    UpdateStreamParams,
     UpdateTemplateParams,
     UpdateWebhookParams,
     UploadFileParams,
@@ -33,7 +36,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.0.0"
+USER_AGENT = "postilon-python/1.1.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -104,6 +107,7 @@ class Postilon:
         self.suppressions = Suppressions(transport)
         self.webhooks = Webhooks(transport)
         self.inbound = Inbound(transport)
+        self.streams = Streams(transport)
 
 
 class _Resource:
@@ -133,11 +137,21 @@ class Emails(_Resource):
         status: Optional[str] = None,
         q: Optional[str] = None,
         source: Optional[str] = None,
+        stream: Optional[str] = None,
         days: Optional[int] = None,
     ) -> ListPage:
         """``GET /v1/emails``, newest first. ``q`` searches the subject, ID, sender and recipients;
-        ``source`` is ``api`` or ``smtp``; ``days`` keeps emails from the last N days."""
-        query: Query = {"limit": limit, "offset": offset, "status": status, "q": q, "source": source, "days": days}
+        ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``days`` keeps
+        emails from the last N days."""
+        query: Query = {
+            "limit": limit,
+            "offset": offset,
+            "status": status,
+            "q": q,
+            "source": source,
+            "stream": stream,
+            "days": days,
+        }
         return cast(ListPage, self._t.request("GET", "/v1/emails", query=query))
 
     def cancel(self, email_id: str) -> Email:
@@ -201,6 +215,7 @@ class Suppressions(_Resource):
         return cast(ListPage, self._t.request("GET", "/v1/suppressions", query={"limit": limit, "offset": offset}))
 
     def create(self, params: CreateSuppressionParams) -> Suppression:
+        """``reason`` defaults to ``manual``; without ``stream`` the address is suppressed in every stream."""
         return cast(Suppression, self._t.request("POST", "/v1/suppressions", body=params))
 
     def delete(self, suppression_id: str) -> Deleted:
@@ -272,4 +287,26 @@ class Inbound(_Resource):
         return cast(bytes, self._t.request("GET", f"/v1/inbound/{_id(inbound_id)}/raw", raw=True))
 
 
-__all__ = ["Postilon", "Emails", "Domains", "Templates", "Files", "Suppressions", "Webhooks", "Inbound"]
+class Streams(_Resource):
+    """Sending streams keep kinds of email apart, each with its own suppressions. ``transactional``
+    is the default stream and cannot be changed or deleted."""
+
+    def list(self) -> ListPage:
+        """Every stream, in one list."""
+        return cast(ListPage, self._t.request("GET", "/v1/streams"))
+
+    def create(self, params: CreateStreamParams) -> Stream:
+        return cast(Stream, self._t.request("POST", "/v1/streams", body=params))
+
+    def get(self, name: str) -> Stream:
+        return cast(Stream, self._t.request("GET", f"/v1/streams/{_id(name)}"))
+
+    def update(self, name: str, params: UpdateStreamParams) -> Stream:
+        return cast(Stream, self._t.request("PATCH", f"/v1/streams/{_id(name)}", body=params))
+
+    def delete(self, name: str) -> Deleted:
+        """Fails with ``409 stream_in_use`` while an active API key sends in the stream."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/streams/{_id(name)}"))
+
+
+__all__ = ["Postilon", "Emails", "Domains", "Templates", "Files", "Suppressions", "Webhooks", "Inbound", "Streams"]
