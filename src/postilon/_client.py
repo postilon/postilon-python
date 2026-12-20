@@ -9,6 +9,7 @@ from ._errors import error_from_response
 from ._signature import verify_webhook_signature
 from .types import (
     Analytics as AnalyticsResult,
+    ApiKey,
     Automation,
     AutomationRun,
     Broadcast,
@@ -17,6 +18,8 @@ from .types import (
     Contact,
     ContactImport,
     ContactProperty,
+    CreateApiKeyParams,
+    CreateApiKeyResponse,
     CreateAutomationParams,
     CreateBroadcastParams,
     CreateContactParams,
@@ -30,6 +33,7 @@ from .types import (
     CreateTemplateParams,
     CreateTopicParams,
     CreateWebhookParams,
+    Credits as CreditsResult,
     CustomEvent,
     Deleted,
     Domain,
@@ -82,10 +86,11 @@ from .types import (
     UploadFileParams,
     Webhook,
     WebhookDelivery,
+    WorkspaceUsage,
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.2.0"
+USER_AGENT = "postilon-python/1.3.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -190,6 +195,9 @@ class Postilon:
         self.automations = Automations(transport)
         self.events = Events(transport)
         self.inboxes = Inboxes(transport)
+        self.api_keys = ApiKeys(transport)
+        self.credits = Credits(transport)
+        self.workspaces = Workspaces(transport)
 
 
 class _Resource:
@@ -220,11 +228,12 @@ class Emails(_Resource):
         q: Optional[str] = None,
         source: Optional[str] = None,
         stream: Optional[str] = None,
+        api_key_id: Optional[str] = None,
         days: Optional[int] = None,
     ) -> ListPage:
         """``GET /v1/emails``, newest first. ``q`` searches the subject, ID, sender and recipients;
-        ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``days`` keeps
-        emails from the last N days."""
+        ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``api_key_id``
+        keeps emails sent with that API key; ``days`` keeps emails from the last N days."""
         query: Query = {
             "limit": limit,
             "offset": offset,
@@ -232,6 +241,7 @@ class Emails(_Resource):
             "q": q,
             "source": source,
             "stream": stream,
+            "api_key_id": api_key_id,
             "days": days,
         }
         return cast(ListPage, self._t.request("GET", "/v1/emails", query=query))
@@ -239,6 +249,10 @@ class Emails(_Resource):
     def cancel(self, email_id: str) -> Email:
         """A queued or scheduled email; fails with ``409 cannot_cancel`` once delivery started."""
         return cast(Email, self._t.request("POST", f"/v1/emails/{_id(email_id)}/cancel"))
+
+    def export_csv(self) -> str:
+        """``GET /v1/emails/export.csv``: every email of the workspace as CSV text, newest first."""
+        return cast(bytes, self._t.request("GET", "/v1/emails/export.csv", raw=True)).decode("utf-8")
 
 
 class Domains(_Resource):
@@ -868,3 +882,41 @@ __all__ = [
     "Events",
     "Inboxes",
 ]
+
+
+class ApiKeys(_Resource):
+    """API keys of the workspace. A key cannot create one that may do more than itself."""
+
+    def create(self, params: CreateApiKeyParams) -> CreateApiKeyResponse:
+        """``POST /v1/api-keys``. The response's ``token`` is the key itself, shown only this once."""
+        return cast(CreateApiKeyResponse, self._t.request("POST", "/v1/api-keys", body=params))
+
+    def list(self, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """Keys without their secret."""
+        return cast(ListPage, self._t.request("GET", "/v1/api-keys", query={"limit": limit, "offset": offset}))
+
+    def revoke(self, api_key_id: str) -> ApiKey:
+        """Stops the key at once; it stays listed as ``revoked``."""
+        return cast(ApiKey, self._t.request("POST", f"/v1/api-keys/{_id(api_key_id)}/revoke"))
+
+    def delete(self, api_key_id: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/api-keys/{_id(api_key_id)}"))
+
+
+class Credits(_Resource):
+    """The workspace's credits. Credits are bought in the dashboard."""
+
+    def get(self, *, tz: Optional[str] = None) -> CreditsResult:
+        """``GET /v1/credits``: the balance, the next expiry and the live recipients in the last 24 hours.
+        ``tz`` is an IANA time zone for the months of ``monthly_usage`` (default UTC)."""
+        return cast(CreditsResult, self._t.request("GET", "/v1/credits", query={"tz": tz}))
+
+    def list_ledger(self, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """``GET /v1/credits/ledger``: every change of the balance, newest first."""
+        return cast(ListPage, self._t.request("GET", "/v1/credits/ledger", query={"limit": limit, "offset": offset}))
+
+
+class Workspaces(_Resource):
+    def usage(self) -> WorkspaceUsage:
+        """``GET /v1/workspaces/usage``: domains, members and the request rate against the workspace's limits."""
+        return cast(WorkspaceUsage, self._t.request("GET", "/v1/workspaces/usage"))

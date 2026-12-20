@@ -163,6 +163,7 @@ Email = TypedDict(
         "created_at": str,
         "message_id": str,
         "content_purged_at": str,
+        "api_key_id": str,
     },
     total=False,
 )
@@ -514,6 +515,103 @@ Analytics = TypedDict(
 )
 """``GET /v1/analytics``. ``rates`` has ``delivery_rate``, ``bounce_rate`` and ``complaint_rate`` in
 percent of emails sent, and ``open_rate`` and ``click_rate`` of emails delivered."""
+
+# Workspace
+
+
+class WorkspaceUsage(TypedDict):
+    domains: int
+    domains_limit: int
+    """3 until the first top-up; ``-1`` for no limit."""
+    api_rate_limit: int
+    """Requests per second the workspace may make."""
+    members: int
+    invited: int
+    """Pending invitations."""
+
+
+# API keys
+
+
+class ApiKey(TypedDict, total=False):
+    id: str
+    workspace_id: str
+    name: str
+    key_prefix: str
+    """The key's first characters, to tell it apart; the secret is shown only when it is created."""
+    scope: Literal["full_access", "sending_access"]
+    environment: Literal["live", "test"]
+    domain_id: str
+    """Set: the key sends only from this domain."""
+    stream: str
+    """Set: the key sends only in this stream."""
+    last_used_at: str
+    expires_at: str
+    revoked_at: str
+    status: Literal["active", "revoked", "expired"]
+    created_at: str
+
+
+class _CreateApiKeyRequired(TypedDict):
+    name: str
+
+
+class CreateApiKeyParams(_CreateApiKeyRequired, total=False):
+    scope: Literal["full_access", "sending_access"]
+    """Defaults to ``full_access``; ``sending_access`` can only call ``/v1/emails``."""
+    environment: Literal["live", "test"]
+    """Defaults to ``live``."""
+    expires_in_days: int
+    """Days until the key expires, at most 3650; left out, it never expires."""
+    domain_id: str
+    """The key can only send from this domain."""
+    stream: str
+    """The key sends in this stream, and only in it."""
+
+
+class CreateApiKeyResponse(TypedDict):
+    api_key: ApiKey
+    token: str
+    """The key itself (``ps_live_…`` or ``ps_test_…``), shown only this once."""
+
+
+# Credits
+
+
+class CreditExpiry(TypedDict):
+    at: str
+    credits: int
+
+
+class MonthUsage(TypedDict):
+    month: str
+    """``YYYY-MM``."""
+    credits: int
+
+
+class Credits(TypedDict):
+    credit_balance: int
+    next_expiry: Optional[CreditExpiry]
+    """The next unused credits to expire (credits last 90 days), or ``None``."""
+    live_sent_24h: int
+    """Live recipients sent in the last 24 hours."""
+    monthly_usage: List[MonthUsage]
+    """Credits used per month, the last 12 months with any use, newest first."""
+
+
+class CreditLedgerEntry(TypedDict, total=False):
+    id: str
+    workspace_id: str
+    amount: int
+    """Positive when credits were added, negative when used."""
+    balance_after: int
+    transaction_type: str
+    """Such as ``signup_bonus``, ``topup``, ``auto_recharge``, ``usage`` or ``refund``."""
+    description: str
+    expires_at: str
+    """When credits added by this entry expire."""
+    created_at: str
+
 
 # Audience: contacts, properties, segments and topics
 

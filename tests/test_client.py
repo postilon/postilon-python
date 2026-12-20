@@ -89,7 +89,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.2.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.3.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -97,11 +97,18 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("idempotency-key", self.api.calls[0]["headers"])
 
     def test_get_sends_no_body_and_builds_list_queries(self) -> None:
-        self.client.emails.list(status="bounced", q="jane", source="api", stream="receipts", days=7, limit=50, offset=100)
+        self.client.emails.list(status="bounced", q="jane", source="api", stream="receipts", api_key_id="key_1", days=7, limit=50, offset=100)
         [call] = self.api.calls
         self.assertEqual((call["method"], call["path"], call["body"]), ("GET", "/v1/emails", None))
         self.assertNotIn("content-type", call["headers"])
-        self.assertEqual(call["query"], {"status": "bounced", "q": "jane", "source": "api", "stream": "receipts", "days": "7", "limit": "50", "offset": "100"})
+        self.assertEqual(call["query"], {"status": "bounced", "q": "jane", "source": "api", "stream": "receipts", "api_key_id": "key_1", "days": "7", "limit": "50", "offset": "100"})
+
+    def test_export_csv_as_text(self) -> None:
+        csv = "id,from,to,subject,status,stream,transport,dkim_signed,credits_used,created_at\nmsg_1,a@acme.com,b@example.com,Grüße,delivered,transactional,rest_api,true,1,2026-12-20T09:00:00Z\n"
+        self.api.respond = lambda call: (200, {"Content-Type": "text/csv"}, csv.encode("utf-8"))
+        self.assertEqual(self.client.emails.export_csv(), csv)
+        [call] = self.api.calls
+        self.assertEqual((call["method"], call["raw_path"], call["body"]), ("GET", "/v1/emails/export.csv", None))
 
     def test_omits_unset_query_parameters(self) -> None:
         self.client.webhooks.list_deliveries(limit=10)
@@ -154,6 +161,14 @@ class ClientTest(unittest.TestCase):
             (lambda: c.streams.delete("receipts"), "DELETE", "/v1/streams/receipts", None),
             (lambda: c.inbound.list(q="order", limit=10), "GET", "/v1/inbound?q=order&limit=10", None),
             (lambda: c.inbound.get("inb_1"), "GET", "/v1/inbound/inb_1", None),
+            (lambda: c.api_keys.create({"name": "Billing service", "scope": "sending_access", "environment": "live", "expires_in_days": 90, "domain_id": "dom_1", "stream": "receipts"}), "POST", "/v1/api-keys", {"name": "Billing service", "scope": "sending_access", "environment": "live", "expires_in_days": 90, "domain_id": "dom_1", "stream": "receipts"}),
+            (lambda: c.api_keys.list(limit=10), "GET", "/v1/api-keys?limit=10", None),
+            (lambda: c.api_keys.revoke("key_1"), "POST", "/v1/api-keys/key_1/revoke", None),
+            (lambda: c.api_keys.delete("key_1"), "DELETE", "/v1/api-keys/key_1", None),
+            (lambda: c.credits.get(), "GET", "/v1/credits", None),
+            (lambda: c.credits.get(tz="Asia/Jakarta"), "GET", "/v1/credits?tz=Asia%2FJakarta", None),
+            (lambda: c.credits.list_ledger(limit=50, offset=50), "GET", "/v1/credits/ledger?limit=50&offset=50", None),
+            (lambda: c.workspaces.usage(), "GET", "/v1/workspaces/usage", None),
         ]
         for invoke, method, path, body in routes:
             with self.subTest(f"{method} {path}"):

@@ -32,7 +32,7 @@ email = postilon.emails.send({
 
 Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to`, `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables`, `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
 
-The client also covers `emails.send_batch`, `get`, `list` and `cancel`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings). `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+The client also covers `emails.send_batch`, `get`, `list`, `cancel` and `export_csv`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
 
 ## Streams
 
@@ -186,6 +186,22 @@ for thread in threads["data"]:
 ```
 
 `inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
+
+## API keys and credits
+
+The `token` of a new API key is returned only once, so store it right away:
+
+```python
+created = postilon.api_keys.create({"name": "Billing service", "scope": "sending_access", "stream": "receipts"})
+token = created["token"]  # ps_live_…
+
+sent = postilon.emails.list(api_key_id=created["api_key"]["id"])  # emails this key sent
+postilon.api_keys.revoke(created["api_key"]["id"])  # stops it at once
+```
+
+`create` also takes `environment` (`live` or `test`), `expires_in_days` and `domain_id`, which lets the key send only from that domain. A key cannot create one that may do more than itself (`403 insufficient_scope`).
+
+`postilon.credits.get()` returns the `credit_balance`, the `next_expiry` and `live_sent_24h`; `credits.list_ledger(limit=…, offset=…)` lists every change of the balance, newest first. Credits are bought in the dashboard. `postilon.workspaces.usage()` returns the domains and members against the workspace's limits, and `emails.export_csv()` every email of the workspace as CSV text.
 
 ## License
 

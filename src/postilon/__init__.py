@@ -2,10 +2,12 @@
 
 from ._client import (
     Analytics,
+    ApiKeys,
     Automations,
     Broadcasts,
     ContactProperties,
     Contacts,
+    Credits,
     Domains,
     Emails,
     Events,
@@ -20,11 +22,12 @@ from ._client import (
     Templates,
     Topics,
     Webhooks,
+    Workspaces,
 )
 from ._errors import PostilonError
 from ._signature import verify_webhook_signature
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "Postilon",
@@ -48,5 +51,8 @@ __all__ = [
     "Automations",
     "Events",
     "Inboxes",
+    "ApiKeys",
+    "Credits",
+    "Workspaces",
     "__version__",
 ]
