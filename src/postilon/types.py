@@ -889,12 +889,25 @@ class AutomationTrigger(TypedDict, total=False):
     property: str
 
 
-class AutomationStep(TypedDict):
+class _AutomationStepRequired(TypedDict):
     key: str
     type: Literal["send_email", "delay", "condition"]
     config: Dict[str, Any]
     """``send_email``: ``from``, ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
     ``condition``: a rule, or ``and`` / ``or`` of rules."""
+
+
+class AutomationStep(_AutomationStepRequired, total=False):
+    branches: "AutomationStepBranches"
+    """On a condition only: the run goes on in ``condition_met`` or ``condition_not_met`` instead of
+    ending when the condition is not met. Such a condition is the last step of its list."""
+
+
+class AutomationStepBranches(TypedDict):
+    """A condition's two branches, nested at most 5 deep; an empty one ends the run."""
+
+    condition_met: List[AutomationStep]
+    condition_not_met: List[AutomationStep]
 
 
 class AutomationStats(TypedDict):
@@ -943,6 +956,8 @@ class RunStep(TypedDict, total=False):
     type: str
     status: Literal["completed", "skipped", "waiting", "failed"]
     reason: str
+    branch: Literal["condition_met", "condition_not_met"]
+    """The branch a condition with branches took."""
     email_id: str
     started_at: str
     completed_at: Optional[str]

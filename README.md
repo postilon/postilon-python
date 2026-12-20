@@ -168,7 +168,32 @@ postilon.events.send(
 # {"object": "event", "event": "user.created", "runs_started": 1}
 ```
 
-Name the contact with `email` or `contact_id`, not both. `automations` has `create`, `activate`, `pause`, `list_runs(id, status=["running", "failed"])`, `get_run` and `cancel_run`.
+Name the contact with `email` or `contact_id`, not both. `automations` has `create`, `activate`, `pause`, `test_step`, `list_runs(id, status=["running", "failed"])`, `get_run` and `cancel_run`.
+
+A condition can split the run into [branches](https://postilon.com/docs/automations#branches), and `test_step` sends one email step, in any branch, as a test:
+
+```python
+automation = postilon.automations.create({
+    "name": "Welcome series",
+    "trigger": {"type": "event", "event_name": "user.created"},
+    "steps": [{
+        "key": "is_pro",
+        "type": "condition",
+        "config": {"type": "rule", "field": "event.plan", "operator": "eq", "value": "pro"},
+        "branches": {
+            "condition_met": [{"key": "pro_welcome", "type": "send_email", "config": {"from": "Acme <hello@news.acme.com>", "subject": "Welcome to Pro", "html": "<p>…</p>"}}],
+            "condition_not_met": [
+                {"key": "wait", "type": "delay", "config": {"duration": "3 days"}},
+                {"key": "upgrade", "type": "send_email", "config": {"from": "Acme <hello@news.acme.com>", "subject": "Three things Pro does", "html": "<p>…</p>"}},
+            ],
+        },
+    }],
+})
+postilon.automations.test_step(automation["id"], "upgrade", ["you@acme.com"], payload={"plan": "free"})
+# {"sent": 1, "email_ids": ["…"]}
+```
+
+A run's `steps` give the `branch` each condition with branches took.
 
 ## Inboxes
 

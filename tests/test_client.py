@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlsplit
 
 from postilon import Postilon, PostilonError
+from postilon.types import AutomationStep
 
 KEY = "ps_test_abc123"
 
@@ -89,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.3.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.4.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -191,6 +192,24 @@ class MarketingTest(unittest.TestCase):
     def test_routes(self) -> None:
         c = self.client
         steps: Any = [{"key": "wait", "type": "delay", "config": {"duration": "3 days"}}]
+        branched: List[AutomationStep] = [
+            {
+                "key": "is_pro",
+                "type": "condition",
+                "config": {"type": "rule", "field": "event.plan", "operator": "eq", "value": "pro"},
+                "branches": {
+                    "condition_met": [
+                        {
+                            "key": "has_plan",
+                            "type": "condition",
+                            "config": {"type": "rule", "field": "contact.plan", "operator": "exists"},
+                            "branches": {"condition_met": [], "condition_not_met": []},
+                        }
+                    ],
+                    "condition_not_met": [{"key": "wait", "type": "delay", "config": {"duration": "3 days"}}],
+                },
+            }
+        ]
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             # Domain tracking
             (lambda: c.domains.get_tracking("dom_1"), "GET", "/v1/domains/dom_1/tracking", None),
@@ -257,6 +276,9 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.automations.delete("aut_1"), "DELETE", "/v1/automations/aut_1", None),
             (lambda: c.automations.activate("aut_1"), "POST", "/v1/automations/aut_1/activate", None),
             (lambda: c.automations.pause("aut_1"), "POST", "/v1/automations/aut_1/pause", None),
+            (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"], payload={"plan": "free"}), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"], "payload": {"plan": "free"}}),
+            (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"]), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"]}),
+            (lambda: c.automations.update("aut_1", {"steps": branched}), "PATCH", "/v1/automations/aut_1", {"steps": branched}),
             (lambda: c.automations.list_runs("aut_1", status=["running", "failed"], limit=20), "GET", "/v1/automations/aut_1/runs?status=running%2Cfailed&limit=20", None),
             (lambda: c.automations.get_run("aut_1", "run_1"), "GET", "/v1/automations/aut_1/runs/run_1", None),
             (lambda: c.automations.cancel_run("aut_1", "run_1"), "POST", "/v1/automations/aut_1/runs/run_1/cancel", None),

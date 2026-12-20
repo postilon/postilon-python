@@ -90,7 +90,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.3.0"
+USER_AGENT = "postilon-python/1.4.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -698,6 +698,17 @@ class Automations(_Resource):
     def pause(self, automation_id: str) -> Automation:
         """Stops new runs; runs in progress wait at their step."""
         return cast(Automation, self._t.request("POST", f"/v1/automations/{_id(automation_id)}/pause"))
+
+    def test_step(
+        self, automation_id: str, step_key: str, to: List[str], *, payload: Optional[Dict[str, Any]] = None
+    ) -> BroadcastTestResult:
+        """Sends a ``send_email`` step, in any branch, as it stands to 1 to 5 addresses, with ``[Test]``
+        before the subject; ``payload`` is a sample event for the ``{{ event.<field> }}`` placeholders."""
+        body: Dict[str, Any] = {"to": to}
+        if payload is not None:
+            body["payload"] = payload
+        path = f"/v1/automations/{_id(automation_id)}/steps/{_id(step_key)}/test"
+        return cast(BroadcastTestResult, self._t.request("POST", path, body=body))
 
     def list_runs(
         self,
