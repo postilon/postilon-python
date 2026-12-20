@@ -399,8 +399,26 @@ deleted 30 days after it arrived (``content_purged_at``)."""
 # Webhooks
 
 WebhookEventType = Literal[
-    "email.sent", "email.delivered", "email.bounced", "email.complained", "email.opened", "email.clicked", "email.failed", "email.received"
+    "email.sent",
+    "email.delivered",
+    "email.bounced",
+    "email.complained",
+    "email.opened",
+    "email.clicked",
+    "email.failed",
+    "email.received",
+    "inbox.created",
+    "inbox.updated",
+    "inbox.deleted",
+    "inbox.thread.created",
+    "inbox.email.received",
+    "inbox.email.sent",
+    "inbox.thread.folder.updated",
+    "inbox.thread.read.updated",
+    "inbox.thread.labels.updated",
 ]
+SubscribedEvent = Union[WebhookEventType, Literal["*"]]
+"""An event type, or ``"*"`` for every type, including those added later."""
 
 
 class Webhook(TypedDict, total=False):
@@ -410,7 +428,7 @@ class Webhook(TypedDict, total=False):
     description: str
     signing_secret: str
     """``whsec_…``: the key for ``verify_signature``."""
-    subscribed_events: List[WebhookEventType]
+    subscribed_events: List[SubscribedEvent]
     is_active: bool
     created_at: str
 
@@ -422,14 +440,14 @@ class _CreateWebhookRequired(TypedDict):
 
 class CreateWebhookParams(_CreateWebhookRequired, total=False):
     description: str
-    subscribed_events: List[WebhookEventType]
-    """Leave out to receive every event."""
+    subscribed_events: List[SubscribedEvent]
+    """Leave out to receive every type there is now; ``["*"]`` also gets those added later."""
 
 
 class UpdateWebhookParams(TypedDict, total=False):
     url: str
     description: str
-    subscribed_events: List[WebhookEventType]
+    subscribed_events: List[SubscribedEvent]
     is_active: bool
 
 
@@ -453,13 +471,62 @@ class WebhookDelivery(TypedDict, total=False):
 class WebhookEvent(TypedDict):
     """The JSON body Postilon posts to a webhook endpoint. ``data`` depends on ``type``: an email
     event carries ``email_id``, ``recipient``, ``status`` and ``stream``; ``email.received`` carries the
-    received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …)."""
+    received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …); an
+    ``inbox.*`` event carries an ``InboxEventData``."""
 
     id: str
     type: str
     created_at: str
     workspace_id: str
     data: Dict[str, Any]
+
+
+InboxEventEmail = TypedDict(
+    "InboxEventEmail",
+    {
+        "id": str,
+        "direction": Literal["inbound", "outbound"],
+        "from": str,
+        "to": List[str],
+        "cc": List[str],
+        "bcc": List[str],
+        "reply_to": List[str],
+        "subject": str,
+        "message_id": str,
+        "attachments": List["InboxAttachment"],
+        "read": bool,
+        "received_at": str,
+    },
+    total=False,
+)
+"""A thread's message as an inbox event carries it, without ``html`` and ``text``: read them with
+``inboxes.get_thread_email``. A sent one's ``message_id`` is empty until Amazon SES has accepted it."""
+
+InboxEventData = TypedDict(
+    "InboxEventData",
+    {
+        "source": Literal["api", "dashboard", "system"],
+        "inbox_id": str,
+        "inbox": "Inbox",
+        "thread_id": str,
+        "thread": "InboxThread",
+        "email_id": str,
+        "email": InboxEventEmail,
+        "from": "Folder",
+        "to": "Folder",
+        "read": bool,
+        "added": List["InboxLabel"],
+        "removed": List["InboxLabel"],
+    },
+    total=False,
+)
+"""The ``data`` of an ``inbox.*`` event: ``cast(InboxEventData, event["data"])``. Each has ``source``
+(``system`` for mail received and sent) and ``inbox_id``; ``inbox.created`` and ``inbox.updated`` add
+``inbox``. Thread events add ``thread_id`` and ``thread`` (as ``inboxes.get_thread`` returns it right
+after the change), and then: ``inbox.thread.created``, ``inbox.email.received`` and ``inbox.email.sent``
+``email_id`` and ``email``; ``inbox.thread.folder.updated`` the folders ``from`` and ``to``;
+``inbox.thread.read.updated`` ``read``; ``inbox.thread.labels.updated`` the labels ``added`` and
+``removed``."""
 
 
 # Analytics
@@ -891,10 +958,12 @@ class AutomationTrigger(TypedDict, total=False):
 
 class _AutomationStepRequired(TypedDict):
     key: str
-    type: Literal["send_email", "delay", "condition"]
+    type: Literal["send_email", "delay", "condition", "add_to_segment", "contact_update"]
     config: Dict[str, Any]
     """``send_email``: ``from``, ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
-    ``condition``: a rule, or ``and`` / ``or`` of rules."""
+    ``condition``: a rule, or ``and`` / ``or`` of rules; ``add_to_segment``: ``{"segment_id": "seg_…"}``;
+    ``contact_update``: any of ``first_name``, ``last_name``, ``unsubscribed`` and ``properties``, as
+    ``contacts.update`` takes them (``properties`` are merged, and ``None`` removes one)."""
 
 
 class AutomationStep(_AutomationStepRequired, total=False):
@@ -956,11 +1025,27 @@ class RunStep(TypedDict, total=False):
     type: str
     status: Literal["completed", "skipped", "waiting", "failed"]
     reason: str
+    """Such as ``contact_deleted``, ``already_in_segment``, ``no_change``, ``segment_not_found``,
+    ``property_not_found`` or ``property_type_mismatch``."""
     branch: Literal["condition_met", "condition_not_met"]
     """The branch a condition with branches took."""
     email_id: str
+    segment_id: str
+    """The segment an ``add_to_segment`` step added the contact to."""
+    changes: "ContactChanges"
+    """What a ``contact_update`` step changed."""
     started_at: str
     completed_at: Optional[str]
+
+
+class ContactChanges(TypedDict, total=False):
+    """The new values of the fields a ``contact_update`` step changed."""
+
+    first_name: str
+    last_name: str
+    unsubscribed: bool
+    properties: Dict[str, Optional[PropertyValue]]
+    """The properties that changed; a removed one is ``None``."""
 
 
 class AutomationRun(TypedDict, total=False):

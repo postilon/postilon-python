@@ -5,11 +5,11 @@ import threading
 import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from postilon import Postilon, PostilonError
-from postilon.types import AutomationStep
+from postilon.types import AutomationRun, AutomationStep, CreateWebhookParams, InboxEventData, WebhookEvent
 
 KEY = "ps_test_abc123"
 
@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.4.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.5.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -125,6 +125,7 @@ class ClientTest(unittest.TestCase):
 
     def test_routes(self) -> None:
         c = self.client
+        inbox_hook: CreateWebhookParams = {"url": "https://acme.com/hook", "subscribed_events": ["inbox.email.received", "*"]}
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             (lambda: c.emails.send_batch({"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
@@ -147,6 +148,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.suppressions.create({"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}), "POST", "/v1/suppressions", {"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}),
             (lambda: c.suppressions.delete("sup_1"), "DELETE", "/v1/suppressions/sup_1", None),
             (lambda: c.webhooks.create({"url": "https://acme.com/hook", "subscribed_events": ["email.received"]}), "POST", "/v1/webhooks", {"url": "https://acme.com/hook", "subscribed_events": ["email.received"]}),
+            (lambda: c.webhooks.create(inbox_hook), "POST", "/v1/webhooks", {"url": "https://acme.com/hook", "subscribed_events": ["inbox.email.received", "*"]}),
             (lambda: c.webhooks.list(), "GET", "/v1/webhooks", None),
             (lambda: c.webhooks.get("wh_1"), "GET", "/v1/webhooks/wh_1", None),
             (lambda: c.webhooks.update("wh_1", {"is_active": False}), "PATCH", "/v1/webhooks/wh_1", {"is_active": False}),
@@ -209,6 +211,10 @@ class MarketingTest(unittest.TestCase):
                     "condition_not_met": [{"key": "wait", "type": "delay", "config": {"duration": "3 days"}}],
                 },
             }
+        ]
+        contact_steps: List[AutomationStep] = [
+            {"key": "join", "type": "add_to_segment", "config": {"segment_id": "seg_1"}},
+            {"key": "mark", "type": "contact_update", "config": {"first_name": "Ann", "properties": {"plan": "pro", "trial_ends": None}}},
         ]
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             # Domain tracking
@@ -279,6 +285,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"], payload={"plan": "free"}), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"], "payload": {"plan": "free"}}),
             (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"]), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"]}),
             (lambda: c.automations.update("aut_1", {"steps": branched}), "PATCH", "/v1/automations/aut_1", {"steps": branched}),
+            (lambda: c.automations.update("aut_1", {"steps": contact_steps}), "PATCH", "/v1/automations/aut_1", {"steps": contact_steps}),
             (lambda: c.automations.list_runs("aut_1", status=["running", "failed"], limit=20), "GET", "/v1/automations/aut_1/runs?status=running%2Cfailed&limit=20", None),
             (lambda: c.automations.get_run("aut_1", "run_1"), "GET", "/v1/automations/aut_1/runs/run_1", None),
             (lambda: c.automations.cancel_run("aut_1", "run_1"), "POST", "/v1/automations/aut_1/runs/run_1/cancel", None),
@@ -385,6 +392,50 @@ class MarketingTest(unittest.TestCase):
                 with self.assertRaises(PostilonError) as ctx:
                     invoke()
                 self.assertEqual((ctx.exception.status, ctx.exception.code), (status, code))
+
+
+class TypesTest(unittest.TestCase):
+    """Payloads as the server writes them, read through the TypedDicts."""
+
+    def test_run_step_changes(self) -> None:
+        run = cast(AutomationRun, json.loads(
+            '{"id":"run_1","status":"completed","steps":['
+            '{"key":"join","type":"add_to_segment","status":"completed","segment_id":"seg_1","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},'
+            '{"key":"mark","type":"contact_update","status":"completed","changes":{"first_name":"Ann","properties":{"plan":"pro","trial_ends":null}},"started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"},'
+            '{"key":"again","type":"contact_update","status":"completed","reason":"no_change","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-01T09:00:00Z"}]}'
+        ))
+        join, mark, again = run["steps"]
+        self.assertEqual(join["segment_id"], "seg_1")
+        changes = mark["changes"]
+        self.assertEqual((changes["first_name"], changes["properties"]), ("Ann", {"plan": "pro", "trial_ends": None}))
+        self.assertNotIn("changes", again)
+        self.assertEqual(again["reason"], "no_change")
+
+    def test_inbox_event_data(self) -> None:
+        thread = '{"object":"inbox_thread","id":"thr_1","inbox_id":"ibx_1","subject":"Invoice","folder":"inbox","labels":[],"read":false,"from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"email_count":1,"unread_count":1,"has_attachment":true,"snippet":"Hi","received_at":"2026-12-20T09:14:02Z","created_at":"2026-12-20T09:14:02Z"}'
+        event = cast(WebhookEvent, json.loads(
+            '{"id":"evt_1","type":"inbox.email.received","created_at":"2026-12-20T09:14:02Z","workspace_id":"ws_1","data":{"source":"system","inbox_id":"ibx_1","thread_id":"thr_1","email_id":"inb_1","thread":'
+            + thread
+            + ',"email":{"id":"inb_1","direction":"inbound","from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"cc":[],"bcc":[],"reply_to":[],"subject":"Invoice","message_id":"<a@example.com>","attachments":[{"index":0,"filename":"invoice.pdf","content_type":"application/pdf","size":48213}],"read":false,"received_at":"2026-12-20T09:14:02Z"}}}'
+        ))
+        data = cast(InboxEventData, event["data"])
+        self.assertEqual((data["source"], data["thread"]["unread_count"], data["email"]["from"], data["email"]["attachments"][0]["size"]), ("system", 1, "Jane <jane@example.com>", 48213))
+
+        event = cast(WebhookEvent, json.loads(
+            '{"id":"evt_2","type":"inbox.thread.labels.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"api","inbox_id":"ibx_1","thread_id":"thr_1","thread":'
+            + thread
+            + ',"added":[{"id":"lbl_1","name":"Billing","color":"#F76B15","created_at":"2026-12-01T09:00:00Z"}],"removed":[]}}'
+        ))
+        data = cast(InboxEventData, event["data"])
+        self.assertEqual((data["added"][0]["name"], data["removed"]), ("Billing", []))
+
+        event = cast(WebhookEvent, json.loads(
+            '{"id":"evt_3","type":"inbox.thread.folder.updated","created_at":"2026-12-20T09:15:00Z","workspace_id":"ws_1","data":{"source":"dashboard","inbox_id":"ibx_1","thread_id":"thr_1","thread":'
+            + thread
+            + ',"from":"inbox","to":"archive"}}'
+        ))
+        data = cast(InboxEventData, event["data"])
+        self.assertEqual((data["from"], data["to"]), ("inbox", "archive"))
 
 
 class InboundTest(unittest.TestCase):

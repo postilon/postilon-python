@@ -90,7 +90,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.4.0"
+USER_AGENT = "postilon-python/1.5.0"
 
 Query = Dict[str, Union[str, int, None]]
 
