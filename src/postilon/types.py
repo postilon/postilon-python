@@ -102,14 +102,16 @@ SendEmailResponse = TypedDict(
 class BatchRecipient(TypedDict, total=False):
     to: str
     variables: Mapping[str, Union[str, float]]
+    scheduled_at: str
+    """When to send this email: RFC 3339 or a phrase such as ``in 1 hour`` or ``tomorrow at 9am``."""
 
 
 _SendBatchRequired = TypedDict("_SendBatchRequired", {"from": str, "batch": List[BatchRecipient]})
 
 
 class SendBatchParams(_SendBatchRequired, total=False):
-    """``batch`` holds 1 to 100 emails, each with its own recipient and variables, all sent in
-    one ``stream``."""
+    """``batch`` holds 1 to 100 emails, each with its own recipient, variables and optional
+    ``scheduled_at``, all sent in one ``stream``."""
 
     subject: str
     html: str
@@ -294,6 +296,8 @@ class CreateTemplateParams(_CreateTemplateRequired, total=False):
     text_template: str
     variables: List[Union[str, TemplateVariableParams]]
     """At most 50, each key once. A plain name is a ``string`` variable without a fallback."""
+    design: Optional[Dict[str, Any]]
+    """The dashboard's visual editor's blocks and theme, as ``Template["design"]`` returns them."""
 
 
 class UpdateTemplateParams(TypedDict, total=False):
@@ -305,6 +309,8 @@ class UpdateTemplateParams(TypedDict, total=False):
     html_template: str
     text_template: str
     variables: List[Union[str, TemplateVariableParams]]
+    design: Optional[Dict[str, Any]]
+    """A new ``html_template`` without ``design``, or ``design`` ``None``, makes it an HTML template."""
 
 
 class UpdateEmailParams(TypedDict):

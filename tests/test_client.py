@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.7.1")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.8.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -128,6 +128,7 @@ class ClientTest(unittest.TestCase):
         inbox_hook: CreateWebhookParams = {"url": "https://acme.com/hook", "subscribed_events": ["inbox.email.received", "*"]}
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             (lambda: c.emails.send_batch({"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}),
+            (lambda: c.emails.send_batch({"from": "a@acme.com", "batch": [{"to": "b@example.com", "scheduled_at": "tomorrow at 9am"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "batch": [{"to": "b@example.com", "scheduled_at": "tomorrow at 9am"}]}),
             (lambda: c.emails.send_batch({"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}),
             (lambda: c.emails.update("msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}), "PATCH", "/v1/emails/msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
@@ -138,6 +139,8 @@ class ClientTest(unittest.TestCase):
             (lambda: c.domains.update("dom_1", {"inbound_domain": "reply.acme.com"}), "PATCH", "/v1/domains/dom_1", {"inbound_domain": "reply.acme.com"}),
             (lambda: c.domains.delete("dom_1"), "DELETE", "/v1/domains/dom_1", None),
             (lambda: c.templates.create({"name": "Welcome"}), "POST", "/v1/templates", {"name": "Welcome"}),
+            (lambda: c.templates.create({"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}), "POST", "/v1/templates", {"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}),
+            (lambda: c.templates.update("tmpl_1", {"design": None}), "PATCH", "/v1/templates/tmpl_1", {"design": None}),
             (lambda: c.templates.list(limit=5), "GET", "/v1/templates?limit=5", None),
             (lambda: c.templates.get("tmpl_1"), "GET", "/v1/templates/tmpl_1", None),
             (lambda: c.templates.update("tmpl_1", {"html_template": "<p/>"}), "PATCH", "/v1/templates/tmpl_1", {"html_template": "<p/>"}),

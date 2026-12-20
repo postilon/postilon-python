@@ -36,7 +36,7 @@ The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule)
 
 ## Scheduling and templates
 
-With `scheduled_at`, an RFC 3339 time or a phrase such as `"in 1 hour"` (as in Resend), the email waits as `scheduled`. Until it goes out, `emails.update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `emails.cancel` cancels it:
+With `scheduled_at`, an RFC 3339 time or a phrase such as `"in 1 hour"` or `"tomorrow at 9am"` (as in Resend; also per email in `send_batch`), the email waits as `scheduled`. Until it goes out, `emails.update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `emails.cancel` cancels it:
 
 ```python
 postilon.emails.update(email["id"], {"scheduled_at": "2026-11-02T09:00:00Z"})
