@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.6.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.7.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -128,6 +128,8 @@ class ClientTest(unittest.TestCase):
         inbox_hook: CreateWebhookParams = {"url": "https://acme.com/hook", "subscribed_events": ["inbox.email.received", "*"]}
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             (lambda: c.emails.send_batch({"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "stream": "receipts", "batch": [{"to": "b@example.com"}]}),
+            (lambda: c.emails.send_batch({"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}),
+            (lambda: c.emails.update("msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}), "PATCH", "/v1/emails/msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
             (lambda: c.domains.create({"domain_name": "acme.com"}), "POST", "/v1/domains", {"domain_name": "acme.com"}),
             (lambda: c.domains.list(), "GET", "/v1/domains", None),
@@ -139,6 +141,9 @@ class ClientTest(unittest.TestCase):
             (lambda: c.templates.list(limit=5), "GET", "/v1/templates?limit=5", None),
             (lambda: c.templates.get("tmpl_1"), "GET", "/v1/templates/tmpl_1", None),
             (lambda: c.templates.update("tmpl_1", {"html_template": "<p/>"}), "PATCH", "/v1/templates/tmpl_1", {"html_template": "<p/>"}),
+            (lambda: c.templates.update("tmpl_1", {"variables": ["name", {"key": "total", "type": "number", "fallback_value": 0}]}), "PATCH", "/v1/templates/tmpl_1", {"variables": ["name", {"key": "total", "type": "number", "fallback_value": 0}]}),
+            (lambda: c.templates.publish("tmpl_1"), "POST", "/v1/templates/tmpl_1/publish", None),
+            (lambda: c.templates.duplicate("tmpl_1"), "POST", "/v1/templates/tmpl_1/duplicate", None),
             (lambda: c.templates.delete("tmpl_1"), "DELETE", "/v1/templates/tmpl_1", None),
             (lambda: c.files.upload({"filename": "a.pdf", "content": "JVBERi0="}), "POST", "/v1/files", {"filename": "a.pdf", "content": "JVBERi0="}),
             (lambda: c.files.list(), "GET", "/v1/files", None),
@@ -505,6 +510,22 @@ class ErrorTest(unittest.TestCase):
             (403, "stream_restricted", lambda: self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "subject": "s", "stream": "newsletter"})),
             (409, "stream_exists", lambda: self.client.streams.create({"name": "receipts"})),
             (409, "stream_in_use", lambda: self.client.streams.delete("receipts")),
+        ]
+        for status, code, invoke in cases:
+            with self.subTest(code):
+                error = json_response(status, {"error": {"code": code, "message": "Refused."}})
+                self.api.respond = lambda call: error
+                with self.assertRaises(PostilonError) as ctx:
+                    invoke()
+                self.assertEqual((ctx.exception.status, ctx.exception.code), (status, code))
+
+    def test_template_and_reschedule_errors(self) -> None:
+        cases: List[Tuple[int, str, Callable[[], Any]]] = [
+            (422, "template_not_published", lambda: self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "template_id": "tmpl_1"})),
+            (422, "missing_template_variable", lambda: self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "template_id": "tmpl_1"})),
+            (422, "invalid_template_variable", lambda: self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "template_id": "tmpl_1", "variables": {"total": "many"}})),
+            (400, "invalid_scheduled_at", lambda: self.client.emails.update("msg_1", {"scheduled_at": "tomorrow"})),
+            (409, "cannot_reschedule", lambda: self.client.emails.update("msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"})),
         ]
         for status, code, invoke in cases:
             with self.subTest(code):

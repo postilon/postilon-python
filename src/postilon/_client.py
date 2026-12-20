@@ -75,6 +75,7 @@ from .types import (
     UpdateContactParams,
     UpdateContactPropertyParams,
     UpdateDomainParams,
+    UpdateEmailParams,
     UpdateEventParams,
     UpdateInboxParams,
     UpdateLabelParams,
@@ -90,7 +91,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.6.0"
+USER_AGENT = "postilon-python/1.7.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -246,6 +247,12 @@ class Emails(_Resource):
         }
         return cast(ListPage, self._t.request("GET", "/v1/emails", query=query))
 
+    def update(self, email_id: str, params: UpdateEmailParams) -> Email:
+        """``PATCH /v1/emails/{id}``: moves a scheduled email to a new ``scheduled_at`` in the future
+        (``400 invalid_scheduled_at`` otherwise), and adds an ``email.rescheduled`` event. Fails with
+        ``409 cannot_reschedule`` once it is no longer ``scheduled``."""
+        return cast(Email, self._t.request("PATCH", f"/v1/emails/{_id(email_id)}", body=params))
+
     def cancel(self, email_id: str) -> Email:
         """A queued or scheduled email; fails with ``409 cannot_cancel`` once delivery started."""
         return cast(Email, self._t.request("POST", f"/v1/emails/{_id(email_id)}/cancel"))
@@ -305,7 +312,16 @@ class Templates(_Resource):
         return cast(Template, self._t.request("GET", f"/v1/templates/{_id(template_id)}"))
 
     def update(self, template_id: str, params: UpdateTemplateParams) -> Template:
+        """Changes the draft; emails keep using the published version until ``publish``."""
         return cast(Template, self._t.request("PATCH", f"/v1/templates/{_id(template_id)}", body=params))
+
+    def publish(self, template_id: str) -> Template:
+        """Publishes the draft: emails sent from then on use it."""
+        return cast(Template, self._t.request("POST", f"/v1/templates/{_id(template_id)}/publish"))
+
+    def duplicate(self, template_id: str) -> Template:
+        """Copies the draft into a new draft template named "<name> (copy)"."""
+        return cast(Template, self._t.request("POST", f"/v1/templates/{_id(template_id)}/duplicate"))
 
     def delete(self, template_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/templates/{_id(template_id)}"))

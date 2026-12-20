@@ -30,9 +30,37 @@ email = postilon.emails.send({
 # {"id": "msg_…", "status": "queued", …}
 ```
 
-Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to`, `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables`, `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
+Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to`, `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables` (strings or numbers), `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
 
-The client also covers `emails.send_batch`, `get`, `list`, `cancel` and `export_csv`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+
+## Scheduling and templates
+
+With `scheduled_at` the email waits as `scheduled`. Until it goes out, `emails.update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `emails.cancel` cancels it:
+
+```python
+postilon.emails.update(email["id"], {"scheduled_at": "2026-11-02T09:00:00Z"})
+```
+
+Editing a [template](https://postilon.com/docs/sending#templates) changes its draft; emails are sent with the version last published. `status` is `draft` until the first `publish`, then `published`, and `has_unpublished_versions` says whether the draft differs from what is sent:
+
+```python
+template = postilon.templates.create({
+    "name": "Order shipped",
+    "subject_template": "Order {{ order_id }} is on its way",
+    "html_template": "<p>Hi {{ name }}, your {{ total }} items have shipped.</p>",
+    "variables": [
+        {"key": "name", "type": "string", "fallback_value": "there"},
+        {"key": "order_id", "type": "string", "fallback_value": None},
+        {"key": "total", "type": "number", "fallback_value": None},
+    ],
+})
+postilon.templates.publish(template["id"])
+
+postilon.emails.send({"from": "shop@acme.com", "to": "jane@example.com", "template_id": template["id"], "variables": {"order_id": "A-1001", "total": 3}})
+```
+
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `templates` also has `list`, `get`, `update` (the draft), `duplicate` (a new draft named "… (copy)") and `delete`.
 
 ## Streams
 

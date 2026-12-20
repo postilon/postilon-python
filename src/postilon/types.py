@@ -5,7 +5,7 @@ checkers and editors. Field names are the API's own, in snake_case, so a field n
 uses the functional ``TypedDict`` syntax. Times are RFC 3339 strings in UTC.
 """
 
-from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, TypedDict, Union
 
 # Lists
 
@@ -71,7 +71,9 @@ class SendEmailParams(_SendEmailRequired, total=False):
     text: str
     reply_to: str
     template_id: str
-    variables: Dict[str, str]
+    """Renders the template's published version."""
+    variables: Mapping[str, Union[str, float]]
+    """Values for ``{{ variable }}`` placeholders, as strings or numbers."""
     attachments: List[Attachment]
     headers: Dict[str, str]
     tags: List[Tag]
@@ -99,7 +101,7 @@ SendEmailResponse = TypedDict(
 
 class BatchRecipient(TypedDict, total=False):
     to: str
-    variables: Dict[str, str]
+    variables: Mapping[str, Union[str, float]]
 
 
 _SendBatchRequired = TypedDict("_SendBatchRequired", {"from": str, "batch": List[BatchRecipient]})
@@ -237,14 +239,45 @@ class TrackingDomain(TypedDict, total=False):
 # Templates
 
 
+class TemplateVariable(TypedDict):
+    """A variable a template declares. A send that leaves it out, or sends it empty, gets
+    ``fallback_value``; one without a fallback must be given (``422 missing_template_variable``),
+    and a ``number`` variable takes a number (``422 invalid_template_variable``)."""
+
+    key: str
+    """Letters, digits and underscores, as in ``{{ order_id }}``."""
+    type: Literal["string", "number"]
+    fallback_value: Optional[Union[str, float]]
+    """Of the variable's type, or ``None`` for none."""
+
+
+class _TemplateVariableKey(TypedDict):
+    key: str
+
+
+class TemplateVariableParams(_TemplateVariableKey, total=False):
+    """``type`` defaults to ``string`` and ``fallback_value`` to none."""
+
+    type: Literal["string", "number"]
+    fallback_value: Optional[Union[str, float]]
+
+
 class Template(TypedDict, total=False):
+    """Its fields are the draft; emails are sent with the version last published
+    (``templates.publish``)."""
+
     id: str
     workspace_id: str
     name: str
     subject_template: str
     html_template: str
     text_template: str
-    variables: List[str]
+    variables: List[TemplateVariable]
+    status: Literal["draft", "published"]
+    """``draft`` until first published, then ``published``."""
+    published_at: Optional[str]
+    has_unpublished_versions: bool
+    """The draft differs from the published version."""
     updated_at: str
     created_at: str
 
@@ -257,17 +290,26 @@ class CreateTemplateParams(_CreateTemplateRequired, total=False):
     subject_template: str
     html_template: str
     text_template: str
-    variables: List[str]
+    variables: List[Union[str, TemplateVariableParams]]
+    """At most 50, each key once. A plain name is a ``string`` variable without a fallback."""
 
 
 class UpdateTemplateParams(TypedDict, total=False):
-    """Fields left out (or empty) keep their current value."""
+    """Changes the draft. Fields left out (or empty) keep their current value; ``variables``
+    replaces the list (``[]`` clears it)."""
 
     name: str
     subject_template: str
     html_template: str
     text_template: str
-    variables: List[str]
+    variables: List[Union[str, TemplateVariableParams]]
+
+
+class UpdateEmailParams(TypedDict):
+    """Reschedules a ``scheduled`` email."""
+
+    scheduled_at: str
+    """RFC 3339 time in the future, such as ``2026-11-02T09:00:00Z``."""
 
 
 # Files
@@ -999,7 +1041,7 @@ class AutomationStats(TypedDict):
     running: int
     completed: int
     failed: int
-    cancelled: int
+    canceled: int
     skipped: int
     quota_exceeded: int
     emails: int
@@ -1032,7 +1074,7 @@ class CreateAutomationParams(UpdateAutomationParams, total=False):
     """``active`` activates it right away; the default is ``draft``."""
 
 
-RunStatus = Literal["running", "completed", "failed", "cancelled", "skipped", "quota_exceeded"]
+RunStatus = Literal["running", "completed", "failed", "canceled", "skipped", "quota_exceeded"]
 
 
 class RunStep(TypedDict, total=False):
@@ -1080,7 +1122,8 @@ class AutomationRun(TypedDict, total=False):
     email: str
     status: RunStatus
     status_reason: str
-    """Such as ``contact_deleted``, ``skip_repeats``, ``marketing_limit_reached`` or ``card_required``."""
+    """Such as ``contact_deleted``, ``skip_repeats``, ``marketing_limit_reached``, ``card_required`` or
+    ``internal_error``."""
     current_step: str
     payload: Dict[str, Any]
     steps: List[RunStep]
