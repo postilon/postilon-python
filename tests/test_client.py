@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.5.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.6.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -216,6 +216,13 @@ class MarketingTest(unittest.TestCase):
             {"key": "join", "type": "add_to_segment", "config": {"segment_id": "seg_1"}},
             {"key": "mark", "type": "contact_update", "config": {"first_name": "Ann", "properties": {"plan": "pro", "trial_ends": None}}},
         ]
+        more_steps: List[AutomationStep] = [
+            {"key": "once", "type": "skip_repeats", "config": {"skip": "for", "duration": "7 days"}},
+            {"key": "wait", "type": "wait_for_event", "config": {"event_name": "order.paid", "timeout": "1 day", "filter_rule": {"type": "rule", "field": "event.order_id", "operator": "eq", "value": {"var": "event.order_id"}}}},
+            {"key": "save", "type": "contact_update", "config": {"first_name": {"var": "event.first_name"}, "properties": {"plan": {"var": "event.plan"}}}},
+            {"key": "stop", "type": "topic_update", "config": {"topic_id": "top_1", "subscription": "opt_out"}},
+            {"key": "remove", "type": "contact_delete", "config": {}},
+        ]
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             # Domain tracking
             (lambda: c.domains.get_tracking("dom_1"), "GET", "/v1/domains/dom_1/tracking", None),
@@ -286,9 +293,11 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"]), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"]}),
             (lambda: c.automations.update("aut_1", {"steps": branched}), "PATCH", "/v1/automations/aut_1", {"steps": branched}),
             (lambda: c.automations.update("aut_1", {"steps": contact_steps}), "PATCH", "/v1/automations/aut_1", {"steps": contact_steps}),
+            (lambda: c.automations.update("aut_1", {"steps": more_steps}), "PATCH", "/v1/automations/aut_1", {"steps": more_steps}),
             (lambda: c.automations.list_runs("aut_1", status=["running", "failed"], limit=20), "GET", "/v1/automations/aut_1/runs?status=running%2Cfailed&limit=20", None),
             (lambda: c.automations.get_run("aut_1", "run_1"), "GET", "/v1/automations/aut_1/runs/run_1", None),
             (lambda: c.automations.cancel_run("aut_1", "run_1"), "POST", "/v1/automations/aut_1/runs/run_1/cancel", None),
+            (lambda: c.automations.retry_run("aut_1", "run_1"), "POST", "/v1/automations/aut_1/runs/run_1/retry", None),
             # Events
             (lambda: c.events.create({"name": "user.created", "schema": {"plan": "string"}}), "POST", "/v1/events", {"name": "user.created", "schema": {"plan": "string"}}),
             (lambda: c.events.list(), "GET", "/v1/events", None),
@@ -384,6 +393,8 @@ class MarketingTest(unittest.TestCase):
             (402, "card_required", lambda: self.client.broadcasts.send("bc_1")),
             (409, "broadcast_not_editable", lambda: self.client.broadcasts.update("bc_1", {"subject": "s"})),
             (403, "live_key_required", lambda: self.client.inboxes.send("ibx_1", {"to": "a@example.com", "subject": "s", "text": "t"})),
+            (422, "validation_error", lambda: self.client.automations.retry_run("aut_1", "run_1")),
+            (429, "marketing_limit_reached", lambda: self.client.automations.retry_run("aut_1", "run_1")),
         ]
         for status, code, invoke in cases:
             with self.subTest(code):
@@ -410,6 +421,19 @@ class TypesTest(unittest.TestCase):
         self.assertEqual((changes["first_name"], changes["properties"]), ("Ann", {"plan": "pro", "trial_ends": None}))
         self.assertNotIn("changes", again)
         self.assertEqual(again["reason"], "no_change")
+
+    def test_run_waits_and_retry(self) -> None:
+        run = cast(AutomationRun, json.loads(
+            '{"id":"run_3","status":"running","retry_of":"run_1","wait_events":{"payment.succeeded":{"amount":42}},"steps":['
+            '{"key":"wait","type":"wait_for_event","status":"completed","reason":"received","event_name":"payment.succeeded","until":"2026-12-04T09:00:00Z","started_at":"2026-12-01T09:00:00Z","completed_at":"2026-12-02T09:00:00Z"},'
+            '{"key":"stop","type":"topic_update","status":"completed","topic_id":"top_1","subscription":"opt_out","started_at":"2026-12-02T09:00:00Z","completed_at":"2026-12-02T09:00:00Z"},'
+            '{"key":"wait_again","type":"wait_for_event","status":"waiting","event_name":"order.shipped","until":"2026-12-05T09:00:00Z","started_at":"2026-12-02T09:00:00Z","completed_at":null}]}'
+        ))
+        wait, stop, waiting = run["steps"]
+        self.assertEqual((wait["reason"], wait["event_name"], waiting["status"], waiting["until"]), ("received", "payment.succeeded", "waiting", "2026-12-05T09:00:00Z"))
+        self.assertEqual((stop["topic_id"], stop["subscription"]), ("top_1", "opt_out"))
+        self.assertEqual((run["wait_events"]["payment.succeeded"]["amount"], run["retry_of"]), (42, "run_1"))
+        self.assertNotIn("retried_run_id", run)
 
     def test_inbox_event_data(self) -> None:
         thread = '{"object":"inbox_thread","id":"thr_1","inbox_id":"ibx_1","subject":"Invoice","folder":"inbox","labels":[],"read":false,"from":"Jane <jane@example.com>","to":["support@reply.acme.com"],"email_count":1,"unread_count":1,"has_attachment":true,"snippet":"Hi","received_at":"2026-12-20T09:14:02Z","created_at":"2026-12-20T09:14:02Z"}'

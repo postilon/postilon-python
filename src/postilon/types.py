@@ -958,12 +958,27 @@ class AutomationTrigger(TypedDict, total=False):
 
 class _AutomationStepRequired(TypedDict):
     key: str
-    type: Literal["send_email", "delay", "condition", "add_to_segment", "contact_update"]
+    type: Literal[
+        "send_email",
+        "delay",
+        "condition",
+        "wait_for_event",
+        "add_to_segment",
+        "contact_update",
+        "topic_update",
+        "skip_repeats",
+        "contact_delete",
+    ]
     config: Dict[str, Any]
     """``send_email``: ``from``, ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
-    ``condition``: a rule, or ``and`` / ``or`` of rules; ``add_to_segment``: ``{"segment_id": "seg_…"}``;
-    ``contact_update``: any of ``first_name``, ``last_name``, ``unsubscribed`` and ``properties``, as
-    ``contacts.update`` takes them (``properties`` are merged, and ``None`` removes one)."""
+    ``condition``: a rule, or ``and`` / ``or`` of rules; ``wait_for_event``: ``event_name``, optional
+    ``timeout`` (``"3 days"``, at most and by default ``"30 days"``) and ``filter_rule`` (a condition on
+    the event that arrives); ``add_to_segment``: ``{"segment_id": "seg_…"}``; ``contact_update``: any of
+    ``first_name``, ``last_name``, ``unsubscribed`` and ``properties``, as ``contacts.update`` takes them
+    (``properties`` are merged, and ``None`` removes one), each value fixed or a variable such as
+    ``{"var": "event.plan"}`` or ``{"var": "contact.first_name"}``; ``topic_update``:
+    ``{"topic_id": "top_…", "subscription": "opt_in"}`` (or ``opt_out``); ``skip_repeats``:
+    ``{"skip": "for", "duration": "7 days"}`` or ``{"skip": "always"}``; ``contact_delete``: ``{}``."""
 
 
 class AutomationStep(_AutomationStepRequired, total=False):
@@ -1026,7 +1041,8 @@ class RunStep(TypedDict, total=False):
     status: Literal["completed", "skipped", "waiting", "failed"]
     reason: str
     """Such as ``contact_deleted``, ``already_in_segment``, ``no_change``, ``segment_not_found``,
-    ``property_not_found`` or ``property_type_mismatch``."""
+    ``topic_not_found``, ``property_not_found``, ``property_type_mismatch``, ``skip_repeats``, or
+    ``received`` or ``timed_out`` for a ``wait_for_event`` step."""
     branch: Literal["condition_met", "condition_not_met"]
     """The branch a condition with branches took."""
     email_id: str
@@ -1034,6 +1050,14 @@ class RunStep(TypedDict, total=False):
     """The segment an ``add_to_segment`` step added the contact to."""
     changes: "ContactChanges"
     """What a ``contact_update`` step changed."""
+    topic_id: str
+    """The topic a ``topic_update`` step changed."""
+    subscription: Literal["opt_in", "opt_out"]
+    """What a ``topic_update`` step set."""
+    event_name: str
+    """The event a ``wait_for_event`` step waits for."""
+    until: str
+    """When a ``wait_for_event`` step stops waiting."""
     started_at: str
     completed_at: Optional[str]
 
@@ -1056,13 +1080,20 @@ class AutomationRun(TypedDict, total=False):
     email: str
     status: RunStatus
     status_reason: str
+    """Such as ``contact_deleted``, ``skip_repeats``, ``marketing_limit_reached`` or ``card_required``."""
     current_step: str
     payload: Dict[str, Any]
     steps: List[RunStep]
+    wait_events: Dict[str, Dict[str, Any]]
+    """The payloads of the events its ``wait_for_event`` steps received, by event name."""
     next_run_at: Optional[str]
     started_at: str
     completed_at: Optional[str]
     created_at: str
+    retry_of: str
+    """The failed run this run retries."""
+    retried_run_id: str
+    """The run that retries this one."""
 
 
 EventFieldType = Literal["string", "number", "boolean", "date"]

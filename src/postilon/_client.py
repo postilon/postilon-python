@@ -90,7 +90,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.5.0"
+USER_AGENT = "postilon-python/1.6.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -729,6 +729,14 @@ class Automations(_Resource):
     def cancel_run(self, automation_id: str, run_id: str) -> AutomationRun:
         """A ``running`` or ``quota_exceeded`` run."""
         path = f"/v1/automations/{_id(automation_id)}/runs/{_id(run_id)}/cancel"
+        return cast(AutomationRun, self._t.request("POST", path))
+
+    def retry_run(self, automation_id: str, run_id: str) -> AutomationRun:
+        """Retries a run without sending the event again; the automation must be active. A ``failed`` run
+        is retried once, within 30 days, if it sent no email, as a new run from the trigger (``retry_of``);
+        a ``quota_exceeded`` run goes on at once (``402 card_required``, or ``429 marketing_limit_reached``
+        while what held it is there). Returns the run that goes on. It can send real email."""
+        path = f"/v1/automations/{_id(automation_id)}/runs/{_id(run_id)}/retry"
         return cast(AutomationRun, self._t.request("POST", path))
 
 
