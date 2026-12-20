@@ -2,33 +2,82 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Union, cast
+import uuid
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union, cast
 
 from ._errors import error_from_response
 from ._signature import verify_webhook_signature
 from .types import (
+    Analytics as AnalyticsResult,
+    Automation,
+    AutomationRun,
+    Broadcast,
+    BroadcastCancelResult,
+    BroadcastTestResult,
+    Contact,
+    ContactImport,
+    ContactProperty,
+    CreateAutomationParams,
+    CreateBroadcastParams,
+    CreateContactParams,
+    CreateContactPropertyParams,
     CreateDomainParams,
+    CreateEventParams,
+    CreateInboxParams,
+    CreateLabelParams,
     CreateStreamParams,
     CreateSuppressionParams,
     CreateTemplateParams,
+    CreateTopicParams,
     CreateWebhookParams,
+    CustomEvent,
     Deleted,
     Domain,
     DomainVerification,
     Email,
     FileObject,
+    Folder,
     InboundEmail,
+    Inbox,
+    InboxDeleted,
+    InboxEmailParams,
+    InboxEmailResponse,
+    InboxLabel,
+    InboxMessage,
+    InboxThread,
     ListPage,
+    MarketingSettings,
+    MarketingUsage,
+    ReplyParams,
+    RunStatus,
+    Segment,
+    SegmentMembership,
+    SegmentParams,
+    SegmentRef,
     SendBatchParams,
     SendBatchResponse,
     SendEmailParams,
     SendEmailResponse,
+    SendEventParams,
+    SendEventResponse,
     Stream,
     Suppression,
     Template,
+    Topic,
+    TopicChoice,
+    TrackingDomain,
+    UpdateAutomationParams,
+    UpdateBroadcastParams,
+    UpdateContactParams,
+    UpdateContactPropertyParams,
     UpdateDomainParams,
+    UpdateEventParams,
+    UpdateInboxParams,
+    UpdateLabelParams,
     UpdateStreamParams,
     UpdateTemplateParams,
+    UpdateThreadParams,
+    UpdateTopicParams,
     UpdateWebhookParams,
     UploadFileParams,
     Webhook,
@@ -36,13 +85,33 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.1.0"
+USER_AGENT = "postilon-python/1.2.0"
 
 Query = Dict[str, Union[str, int, None]]
 
 
 def _id(value: str) -> str:
     return urllib.parse.quote(value, safe="")
+
+
+def _multipart(fields: Dict[str, str], filename: str, content: bytes) -> Tuple[bytes, str]:
+    """A ``multipart/form-data`` body with ``fields`` and the file in the field ``file``."""
+    boundary = uuid.uuid4().hex
+    parts: List[bytes] = []
+    for name, value in fields.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8"))
+    quoted = filename.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "")
+    head = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{quoted}"\r\nContent-Type: text/csv\r\n\r\n'
+    parts.append(head.encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _csv(values: Optional[Sequence[str]]) -> Optional[str]:
+    return ",".join(values) if values is not None else None
+
+
+def _bool(value: Optional[bool]) -> Optional[str]:
+    return None if value is None else ("true" if value else "false")
 
 
 class _Transport:
@@ -60,6 +129,7 @@ class _Transport:
         body: Any = None,
         idempotency_key: Optional[str] = None,
         raw: bool = False,
+        form: Optional[Tuple[bytes, str]] = None,
     ) -> Any:
         url = self._base_url + path
         params = {k: str(v) for k, v in (query or {}).items() if v is not None}
@@ -74,6 +144,8 @@ class _Transport:
         if body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
+        if form is not None:
+            data, headers["Content-Type"] = form
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -108,6 +180,16 @@ class Postilon:
         self.webhooks = Webhooks(transport)
         self.inbound = Inbound(transport)
         self.streams = Streams(transport)
+        self.analytics = Analytics(transport)
+        self.contacts = Contacts(transport)
+        self.contact_properties = ContactProperties(transport)
+        self.segments = Segments(transport)
+        self.topics = Topics(transport)
+        self.marketing = Marketing(transport)
+        self.broadcasts = Broadcasts(transport)
+        self.automations = Automations(transport)
+        self.events = Events(transport)
+        self.inboxes = Inboxes(transport)
 
 
 class _Resource:
@@ -179,6 +261,23 @@ class Domains(_Resource):
 
     def delete(self, domain_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/domains/{_id(domain_id)}"))
+
+    def get_tracking(self, domain_id: str) -> TrackingDomain:
+        """The domain's tracking subdomain; ``hostname`` is ``None`` when it has none."""
+        return cast(TrackingDomain, self._t.request("GET", f"/v1/domains/{_id(domain_id)}/tracking"))
+
+    def set_tracking(self, domain_id: str, subdomain: str) -> TrackingDomain:
+        """``PUT /v1/domains/{id}/tracking``: tracked links use ``subdomain`` (such as ``links``) of the
+        verified domain once its CNAME ``record`` is in place."""
+        return cast(TrackingDomain, self._t.request("PUT", f"/v1/domains/{_id(domain_id)}/tracking", body={"subdomain": subdomain}))
+
+    def verify_tracking(self, domain_id: str) -> TrackingDomain:
+        """Checks the tracking subdomain's CNAME and certificate now."""
+        return cast(TrackingDomain, self._t.request("POST", f"/v1/domains/{_id(domain_id)}/tracking/verify"))
+
+    def delete_tracking(self, domain_id: str) -> Deleted:
+        """New emails go back to ``track.postilon.com``; links in emails already sent through it stop working."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/domains/{_id(domain_id)}/tracking"))
 
 
 class Templates(_Resource):
@@ -309,4 +408,463 @@ class Streams(_Resource):
         return cast(Deleted, self._t.request("DELETE", f"/v1/streams/{_id(name)}"))
 
 
-__all__ = ["Postilon", "Emails", "Domains", "Templates", "Files", "Suppressions", "Webhooks", "Inbound", "Streams"]
+
+class Analytics(_Resource):
+    def get(
+        self,
+        *,
+        days: Optional[int] = None,
+        from_: Optional[str] = None,
+        to: Optional[str] = None,
+        tz: Optional[str] = None,
+        status: Optional[str] = None,
+        source: Optional[str] = None,
+        stream: Optional[str] = None,
+        domain: Optional[str] = None,
+    ) -> AnalyticsResult:
+        """``GET /v1/analytics``: the workspace's emails per day. The range is the last ``days`` (default
+        30, at most 366), or ``from_`` to ``to`` (``YYYY-MM-DD``); ``tz`` is an IANA time zone (default
+        UTC); ``domain`` keeps one sender domain, such as ``acme.com``."""
+        query: Query = {
+            "days": days,
+            "from": from_,
+            "to": to,
+            "tz": tz,
+            "status": status,
+            "source": source,
+            "stream": stream,
+            "domain": domain,
+        }
+        return cast(AnalyticsResult, self._t.request("GET", "/v1/analytics", query=query))
+
+
+class Contacts(_Resource):
+    """The Audience's contacts (https://postilon.com/docs/audience). A contact is named by its ID
+    (``con_…``) or its email address."""
+
+    def create(self, params: CreateContactParams) -> Contact:
+        return cast(Contact, self._t.request("POST", "/v1/contacts", body=params))
+
+    def list(
+        self,
+        *,
+        q: Optional[str] = None,
+        segment_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListPage:
+        """Newest first; ``q`` searches the address and names, ``segment_id`` keeps one segment's contacts."""
+        query: Query = {"q": q, "segment_id": segment_id, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", "/v1/contacts", query=query))
+
+    def get(self, contact: str) -> Contact:
+        return cast(Contact, self._t.request("GET", f"/v1/contacts/{_id(contact)}"))
+
+    def update(self, contact: str, params: UpdateContactParams) -> Contact:
+        """Changes only the fields named; ``properties`` are merged, and a ``None`` value removes one."""
+        return cast(Contact, self._t.request("PATCH", f"/v1/contacts/{_id(contact)}", body=params))
+
+    def delete(self, contact: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/contacts/{_id(contact)}"))
+
+    def list_segments(self, contact: str) -> ListPage:
+        """The segments the contact is in."""
+        return cast(ListPage, self._t.request("GET", f"/v1/contacts/{_id(contact)}/segments"))
+
+    def add_to_segment(self, contact: str, segment_id: str) -> SegmentMembership:
+        return cast(SegmentMembership, self._t.request("POST", f"/v1/contacts/{_id(contact)}/segments/{_id(segment_id)}"))
+
+    def remove_from_segment(self, contact: str, segment_id: str) -> SegmentMembership:
+        return cast(SegmentMembership, self._t.request("DELETE", f"/v1/contacts/{_id(contact)}/segments/{_id(segment_id)}"))
+
+    def list_topics(self, contact: str) -> ListPage:
+        """The contact's subscription to every topic (``ContactTopic``)."""
+        return cast(ListPage, self._t.request("GET", f"/v1/contacts/{_id(contact)}/topics"))
+
+    def update_topics(self, contact: str, topics: List[TopicChoice]) -> ListPage:
+        """Sets the contact's choice for the topics given, and returns its subscription to every topic."""
+        return cast(ListPage, self._t.request("PATCH", f"/v1/contacts/{_id(contact)}/topics", body={"topics": topics}))
+
+    def import_csv(
+        self,
+        file: Union[bytes, str],
+        *,
+        filename: str = "contacts.csv",
+        column_map: Optional[Dict[str, Any]] = None,
+        on_conflict: Optional[Literal["upsert", "skip"]] = None,
+        segments: Optional[List[SegmentRef]] = None,
+        topics: Optional[List[TopicChoice]] = None,
+    ) -> ContactImport:
+        """``POST /v1/contacts/imports``: imports a CSV with a header row, all or nothing. Without
+        ``column_map`` (such as ``{"email": "Email", "properties": {"plan": "Plan"}}``), columns named
+        ``email``, ``first_name``, ``last_name``, ``unsubscribed`` or a property key are used.
+        ``on_conflict`` is ``upsert`` (the default) or ``skip``; ``segments`` and ``topics`` apply to
+        every imported contact."""
+        fields: Dict[str, str] = {}
+        if column_map is not None:
+            fields["column_map"] = json.dumps(column_map)
+        if on_conflict is not None:
+            fields["on_conflict"] = on_conflict
+        if segments is not None:
+            fields["segments"] = json.dumps(segments)
+        if topics is not None:
+            fields["topics"] = json.dumps(topics)
+        content = file.encode("utf-8") if isinstance(file, str) else file
+        form = _multipart(fields, filename, content)
+        return cast(ContactImport, self._t.request("POST", "/v1/contacts/imports", form=form))
+
+    def list_imports(self) -> ListPage:
+        """Recent imports."""
+        return cast(ListPage, self._t.request("GET", "/v1/contacts/imports"))
+
+    def get_import(self, import_id: str) -> ContactImport:
+        return cast(ContactImport, self._t.request("GET", f"/v1/contacts/imports/{_id(import_id)}"))
+
+
+class ContactProperties(_Resource):
+    """Your own contact fields. Define a property before contacts carry it."""
+
+    def create(self, params: CreateContactPropertyParams) -> ContactProperty:
+        return cast(ContactProperty, self._t.request("POST", "/v1/contact-properties", body=params))
+
+    def list(self) -> ListPage:
+        return cast(ListPage, self._t.request("GET", "/v1/contact-properties"))
+
+    def get(self, property_id: str) -> ContactProperty:
+        return cast(ContactProperty, self._t.request("GET", f"/v1/contact-properties/{_id(property_id)}"))
+
+    def update(self, property_id: str, params: UpdateContactPropertyParams) -> ContactProperty:
+        """Changes the fallback value; the key and type cannot change."""
+        return cast(ContactProperty, self._t.request("PATCH", f"/v1/contact-properties/{_id(property_id)}", body=params))
+
+    def delete(self, property_id: str) -> Deleted:
+        """Deletes the property and every contact's value for it."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/contact-properties/{_id(property_id)}"))
+
+
+class Segments(_Resource):
+    """Groups of contacts that broadcasts go to. Deleting a segment keeps its contacts."""
+
+    def create(self, params: SegmentParams) -> Segment:
+        return cast(Segment, self._t.request("POST", "/v1/segments", body=params))
+
+    def list(self) -> ListPage:
+        """Every segment, with its ``contact_count``."""
+        return cast(ListPage, self._t.request("GET", "/v1/segments"))
+
+    def get(self, segment_id: str) -> Segment:
+        return cast(Segment, self._t.request("GET", f"/v1/segments/{_id(segment_id)}"))
+
+    def update(self, segment_id: str, params: SegmentParams) -> Segment:
+        """Renames the segment."""
+        return cast(Segment, self._t.request("PATCH", f"/v1/segments/{_id(segment_id)}", body=params))
+
+    def delete(self, segment_id: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/segments/{_id(segment_id)}"))
+
+    def list_contacts(
+        self, segment_id: str, *, q: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> ListPage:
+        """The segment's contacts, newest first."""
+        query: Query = {"q": q, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/segments/{_id(segment_id)}/contacts", query=query))
+
+
+class Topics(_Resource):
+    """Kinds of email contacts subscribe to or leave, such as "Product news"."""
+
+    def create(self, params: CreateTopicParams) -> Topic:
+        return cast(Topic, self._t.request("POST", "/v1/topics", body=params))
+
+    def list(self) -> ListPage:
+        return cast(ListPage, self._t.request("GET", "/v1/topics"))
+
+    def get(self, topic_id: str) -> Topic:
+        return cast(Topic, self._t.request("GET", f"/v1/topics/{_id(topic_id)}"))
+
+    def update(self, topic_id: str, params: UpdateTopicParams) -> Topic:
+        """``default_subscription`` cannot change."""
+        return cast(Topic, self._t.request("PATCH", f"/v1/topics/{_id(topic_id)}", body=params))
+
+    def delete(self, topic_id: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/topics/{_id(topic_id)}"))
+
+
+class Marketing(_Resource):
+    def usage(self) -> MarketingUsage:
+        """``GET /v1/marketing/usage``: contacts, segments and broadcast emails this month against the plan."""
+        return cast(MarketingUsage, self._t.request("GET", "/v1/marketing/usage"))
+
+    def get_settings(self) -> MarketingSettings:
+        return cast(MarketingSettings, self._t.request("GET", "/v1/marketing/settings"))
+
+    def update_settings(self, params: MarketingSettings) -> MarketingSettings:
+        """``PUT /v1/marketing/settings``: the postal address every broadcast shows."""
+        return cast(MarketingSettings, self._t.request("PUT", "/v1/marketing/settings", body=params))
+
+
+class Broadcasts(_Resource):
+    """Marketing email to a segment of contacts (https://postilon.com/docs/broadcasts)."""
+
+    def create(self, params: CreateBroadcastParams) -> Broadcast:
+        """Saves a draft; with ``"send": True`` (and optionally ``scheduled_at``) sends or schedules it too."""
+        return cast(Broadcast, self._t.request("POST", "/v1/broadcasts", body=params))
+
+    def list(self, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """Newest first, without content."""
+        return cast(ListPage, self._t.request("GET", "/v1/broadcasts", query={"limit": limit, "offset": offset}))
+
+    def get(self, broadcast_id: str) -> Broadcast:
+        """With ``stats`` once sent."""
+        return cast(Broadcast, self._t.request("GET", f"/v1/broadcasts/{_id(broadcast_id)}"))
+
+    def update(self, broadcast_id: str, params: UpdateBroadcastParams) -> Broadcast:
+        """A draft or scheduled broadcast; fails with ``409 broadcast_not_editable`` once sent or canceled."""
+        return cast(Broadcast, self._t.request("PATCH", f"/v1/broadcasts/{_id(broadcast_id)}", body=params))
+
+    def delete(self, broadcast_id: str) -> Deleted:
+        """A draft, scheduled or canceled broadcast."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/broadcasts/{_id(broadcast_id)}"))
+
+    def send(self, broadcast_id: str, *, scheduled_at: Optional[str] = None) -> Broadcast:
+        """Sends now, or at ``scheduled_at`` (RFC 3339, at most 30 days ahead)."""
+        body = {"scheduled_at": scheduled_at} if scheduled_at is not None else None
+        return cast(Broadcast, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/send", body=body))
+
+    def cancel(self, broadcast_id: str) -> BroadcastCancelResult:
+        """Stops a scheduled broadcast, or a sent one's emails still waiting to go out."""
+        return cast(BroadcastCancelResult, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/cancel"))
+
+    def duplicate(self, broadcast_id: str) -> Broadcast:
+        """Copies the broadcast into a new draft."""
+        return cast(Broadcast, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/duplicate"))
+
+    def test(self, broadcast_id: str, to: List[str]) -> BroadcastTestResult:
+        """Sends the broadcast as it stands to 1 to 5 addresses, with ``[Test]`` before the subject."""
+        return cast(BroadcastTestResult, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/test", body={"to": to}))
+
+    def list_recipients(
+        self, broadcast_id: str, *, status: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> ListPage:
+        """The broadcast's emails (``BroadcastRecipient``) and their status."""
+        query: Query = {"status": status, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/broadcasts/{_id(broadcast_id)}/recipients", query=query))
+
+
+class Automations(_Resource):
+    """Marketing email sent when something happens to a contact (https://postilon.com/docs/automations)."""
+
+    def create(self, params: CreateAutomationParams) -> Automation:
+        """Saves a draft; with ``"status": "active"`` activates it too."""
+        return cast(Automation, self._t.request("POST", "/v1/automations", body=params))
+
+    def list(
+        self, *, status: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> ListPage:
+        """Newest first, without step content."""
+        query: Query = {"status": status, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", "/v1/automations", query=query))
+
+    def get(self, automation_id: str) -> Automation:
+        """With ``stats`` of its runs and emails."""
+        return cast(Automation, self._t.request("GET", f"/v1/automations/{_id(automation_id)}"))
+
+    def update(self, automation_id: str, params: UpdateAutomationParams) -> Automation:
+        """A draft or paused automation; an active one can change only its ``name``."""
+        return cast(Automation, self._t.request("PATCH", f"/v1/automations/{_id(automation_id)}", body=params))
+
+    def delete(self, automation_id: str) -> Deleted:
+        """Deletes the automation and its runs."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/automations/{_id(automation_id)}"))
+
+    def activate(self, automation_id: str) -> Automation:
+        """Checks the automation and turns it on."""
+        return cast(Automation, self._t.request("POST", f"/v1/automations/{_id(automation_id)}/activate"))
+
+    def pause(self, automation_id: str) -> Automation:
+        """Stops new runs; runs in progress wait at their step."""
+        return cast(Automation, self._t.request("POST", f"/v1/automations/{_id(automation_id)}/pause"))
+
+    def list_runs(
+        self,
+        automation_id: str,
+        *,
+        status: Optional[Sequence[RunStatus]] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListPage:
+        """Its runs (``AutomationRun``), newest first; ``status`` keeps runs with any of these statuses."""
+        query: Query = {"status": _csv(status), "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/automations/{_id(automation_id)}/runs", query=query))
+
+    def get_run(self, automation_id: str, run_id: str) -> AutomationRun:
+        """One run, with the steps it went through."""
+        return cast(AutomationRun, self._t.request("GET", f"/v1/automations/{_id(automation_id)}/runs/{_id(run_id)}"))
+
+    def cancel_run(self, automation_id: str, run_id: str) -> AutomationRun:
+        """A ``running`` or ``quota_exceeded`` run."""
+        path = f"/v1/automations/{_id(automation_id)}/runs/{_id(run_id)}/cancel"
+        return cast(AutomationRun, self._t.request("POST", path))
+
+
+class Events(_Resource):
+    """Custom events that start automations. An event is named by its ID or its name."""
+
+    def send(self, params: SendEventParams, *, idempotency_key: Optional[str] = None) -> SendEventResponse:
+        """``POST /v1/events/send``: every active automation on the event starts a run for the contact.
+        For 24 hours, a retry with the same ``idempotency_key`` for the same event and contact starts nothing more."""
+        return cast(SendEventResponse, self._t.request("POST", "/v1/events/send", body=params, idempotency_key=idempotency_key))
+
+    def create(self, params: CreateEventParams) -> CustomEvent:
+        return cast(CustomEvent, self._t.request("POST", "/v1/events", body=params))
+
+    def list(self) -> ListPage:
+        """Every event, with ``received_30d`` and ``last_received_at``."""
+        return cast(ListPage, self._t.request("GET", "/v1/events"))
+
+    def get(self, event: str) -> CustomEvent:
+        return cast(CustomEvent, self._t.request("GET", f"/v1/events/{_id(event)}"))
+
+    def update(self, event: str, params: UpdateEventParams) -> CustomEvent:
+        """Replaces the event's ``schema``."""
+        return cast(CustomEvent, self._t.request("PATCH", f"/v1/events/{_id(event)}", body=params))
+
+    def delete(self, event: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/events/{_id(event)}"))
+
+
+class Inboxes(_Resource):
+    """Addresses whose mail is kept in threads to read, label and answer
+    (https://postilon.com/docs/inboxes). An inbox is named by its ID (``ibx_…``) or its address."""
+
+    def create(self, params: CreateInboxParams) -> Inbox:
+        return cast(Inbox, self._t.request("POST", "/v1/inboxes", body=params))
+
+    def list(self) -> ListPage:
+        return cast(ListPage, self._t.request("GET", "/v1/inboxes"))
+
+    def get(self, inbox: str) -> Inbox:
+        return cast(Inbox, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}"))
+
+    def update(self, inbox: str, params: UpdateInboxParams) -> Inbox:
+        return cast(Inbox, self._t.request("PATCH", f"/v1/inboxes/{_id(inbox)}", body=params))
+
+    def delete(self, inbox: str) -> InboxDeleted:
+        """Deletes the inbox with its threads and labels; its messages stay under Emails."""
+        return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}"))
+
+    def send(self, inbox: str, params: InboxEmailParams, *, idempotency_key: Optional[str] = None) -> InboxEmailResponse:
+        """``POST /v1/inboxes/{inbox}/emails``: a new email from the inbox, starting a thread. Needs a
+        live key; one credit per recipient."""
+        path = f"/v1/inboxes/{_id(inbox)}/emails"
+        return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
+
+    def list_threads(
+        self,
+        inbox: str,
+        *,
+        folders: Optional[Sequence[Folder]] = None,
+        labels: Optional[Sequence[str]] = None,
+        read: Optional[bool] = None,
+        q: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListPage:
+        """Threads (``InboxThread``), most recently active first: in ``folders`` (default ``inbox``),
+        with any of ``labels`` (label IDs), read or unread."""
+        query: Query = {"folders": _csv(folders), "labels": _csv(labels), "read": _bool(read), "q": q, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads", query=query))
+
+    def search_threads(
+        self,
+        inbox: str,
+        query: str,
+        *,
+        folders: Optional[Sequence[Folder]] = None,
+        labels: Optional[Sequence[str]] = None,
+        read: Optional[bool] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListPage:
+        """Threads whose subject, addresses or text match ``query``, with the filters of ``list_threads``."""
+        params: Query = {"query": query, "folders": _csv(folders), "labels": _csv(labels), "read": _bool(read), "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads/search", query=params))
+
+    def get_thread(self, inbox: str, thread_id: str) -> InboxThread:
+        return cast(InboxThread, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}"))
+
+    def update_thread(self, inbox: str, thread_id: str, params: UpdateThreadParams) -> InboxThread:
+        """Marks the thread read or unread, or moves it to another ``folder``."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}"
+        return cast(InboxThread, self._t.request("PATCH", path, body=params))
+
+    def delete_thread(self, inbox: str, thread_id: str) -> InboxDeleted:
+        """Moves the thread to the trash, where it is deleted after 30 days."""
+        return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}"))
+
+    def list_thread_emails(self, inbox: str, thread_id: str) -> ListPage:
+        """The thread's messages (``InboxMessage``), oldest first, with their content."""
+        return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails"))
+
+    def get_thread_email(self, inbox: str, thread_id: str, email_id: str) -> InboxMessage:
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails/{_id(email_id)}"
+        return cast(InboxMessage, self._t.request("GET", path))
+
+    def reply(
+        self, inbox: str, thread_id: str, email_id: str, params: ReplyParams, *, idempotency_key: Optional[str] = None
+    ) -> InboxEmailResponse:
+        """Answers a message in the thread, from the inbox's address. Needs a live key; one credit per recipient."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails/{_id(email_id)}/reply"
+        return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
+
+    def add_thread_labels(self, inbox: str, thread_id: str, labels: List[str]) -> ListPage:
+        """Adds labels (``lbl_…``) to the thread and returns its labels."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/labels"
+        return cast(ListPage, self._t.request("POST", path, body={"labels": labels}))
+
+    def set_thread_labels(self, inbox: str, thread_id: str, labels: List[str]) -> ListPage:
+        """Replaces the thread's labels; ``[]`` clears them."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/labels"
+        return cast(ListPage, self._t.request("PUT", path, body={"labels": labels}))
+
+    def remove_thread_label(self, inbox: str, thread_id: str, label_id: str) -> ListPage:
+        """Takes a label off the thread and returns its labels."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/labels/{_id(label_id)}"
+        return cast(ListPage, self._t.request("DELETE", path))
+
+    def create_label(self, inbox: str, params: CreateLabelParams) -> InboxLabel:
+        return cast(InboxLabel, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/labels", body=params))
+
+    def list_labels(self, inbox: str) -> ListPage:
+        """The inbox's labels, oldest first."""
+        return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/labels"))
+
+    def update_label(self, inbox: str, label_id: str, params: UpdateLabelParams) -> InboxLabel:
+        return cast(InboxLabel, self._t.request("PATCH", f"/v1/inboxes/{_id(inbox)}/labels/{_id(label_id)}", body=params))
+
+    def delete_label(self, inbox: str, label_id: str) -> InboxDeleted:
+        """Deletes the label; it leaves every thread."""
+        return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}/labels/{_id(label_id)}"))
+
+
+__all__ = [
+    "Postilon",
+    "Emails",
+    "Domains",
+    "Templates",
+    "Files",
+    "Suppressions",
+    "Webhooks",
+    "Inbound",
+    "Streams",
+    "Analytics",
+    "Contacts",
+    "ContactProperties",
+    "Segments",
+    "Topics",
+    "Marketing",
+    "Broadcasts",
+    "Automations",
+    "Events",
+    "Inboxes",
+]

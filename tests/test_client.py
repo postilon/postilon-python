@@ -1,3 +1,5 @@
+import email
+import email.policy
 import json
 import threading
 import unittest
@@ -37,7 +39,7 @@ class FakeAPI:
                     "raw_path": self.path,
                     "query": dict(parse_qsl(parts.query)),
                     "headers": {k.lower(): v for k, v in self.headers.items()},
-                    "body": json.loads(raw) if raw else None,
+                    "body": json.loads(raw) if raw and self.headers.get("Content-Type") == "application/json" else raw,
                 }
                 api.calls.append(call)
                 status, headers, body = api.respond(call)
@@ -48,7 +50,7 @@ class FakeAPI:
                 self.end_headers()
                 self.wfile.write(body)
 
-            do_GET = do_POST = do_PATCH = do_DELETE = _handle
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
             def log_message(self, *args: Any) -> None:
                 pass
@@ -87,7 +89,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.1.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.2.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -161,6 +163,191 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual((call["method"], call["raw_path"], call["body"]), (method, path, body))
                 self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
                 self.assertEqual(call["headers"].get("content-type"), None if body is None else "application/json")
+
+
+class MarketingTest(unittest.TestCase):
+    """Audience, broadcasts, automations, events, inboxes, analytics and domain tracking."""
+
+    def setUp(self) -> None:
+        self.api = FakeAPI()
+        self.addCleanup(self.api.close)
+        self.client = Postilon(KEY, base_url=self.api.url)
+
+    def test_routes(self) -> None:
+        c = self.client
+        steps: Any = [{"key": "wait", "type": "delay", "config": {"duration": "3 days"}}]
+        routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
+            # Domain tracking
+            (lambda: c.domains.get_tracking("dom_1"), "GET", "/v1/domains/dom_1/tracking", None),
+            (lambda: c.domains.set_tracking("dom_1", "links"), "PUT", "/v1/domains/dom_1/tracking", {"subdomain": "links"}),
+            (lambda: c.domains.verify_tracking("dom_1"), "POST", "/v1/domains/dom_1/tracking/verify", None),
+            (lambda: c.domains.delete_tracking("dom_1"), "DELETE", "/v1/domains/dom_1/tracking", None),
+            # Analytics
+            (lambda: c.analytics.get(), "GET", "/v1/analytics", None),
+            (lambda: c.analytics.get(from_="2026-12-01", to="2026-12-07", tz="Asia/Jakarta", domain="acme.com", stream="receipts"), "GET", "/v1/analytics?from=2026-12-01&to=2026-12-07&tz=Asia%2FJakarta&stream=receipts&domain=acme.com", None),
+            (lambda: c.analytics.get(days=7, status="bounced", source="smtp"), "GET", "/v1/analytics?days=7&status=bounced&source=smtp", None),
+            # Contacts
+            (lambda: c.contacts.create({"email": "jane@example.com", "properties": {"plan": "pro"}, "segments": [{"id": "seg_1"}]}), "POST", "/v1/contacts", {"email": "jane@example.com", "properties": {"plan": "pro"}, "segments": [{"id": "seg_1"}]}),
+            (lambda: c.contacts.list(q="jane", segment_id="seg_1", limit=10, offset=20), "GET", "/v1/contacts?q=jane&segment_id=seg_1&limit=10&offset=20", None),
+            (lambda: c.contacts.get("jane@example.com"), "GET", "/v1/contacts/jane%40example.com", None),
+            (lambda: c.contacts.update("con_1", {"unsubscribed": True, "properties": {"plan": None}}), "PATCH", "/v1/contacts/con_1", {"unsubscribed": True, "properties": {"plan": None}}),
+            (lambda: c.contacts.delete("con_1"), "DELETE", "/v1/contacts/con_1", None),
+            (lambda: c.contacts.list_segments("con_1"), "GET", "/v1/contacts/con_1/segments", None),
+            (lambda: c.contacts.add_to_segment("jane@example.com", "seg_1"), "POST", "/v1/contacts/jane%40example.com/segments/seg_1", None),
+            (lambda: c.contacts.remove_from_segment("con_1", "seg_1"), "DELETE", "/v1/contacts/con_1/segments/seg_1", None),
+            (lambda: c.contacts.list_topics("con_1"), "GET", "/v1/contacts/con_1/topics", None),
+            (lambda: c.contacts.update_topics("con_1", [{"id": "top_1", "subscription": "opt_out"}]), "PATCH", "/v1/contacts/con_1/topics", {"topics": [{"id": "top_1", "subscription": "opt_out"}]}),
+            (lambda: c.contacts.list_imports(), "GET", "/v1/contacts/imports", None),
+            (lambda: c.contacts.get_import("imp_1"), "GET", "/v1/contacts/imports/imp_1", None),
+            # Contact properties
+            (lambda: c.contact_properties.create({"key": "plan", "type": "string", "fallback_value": "free"}), "POST", "/v1/contact-properties", {"key": "plan", "type": "string", "fallback_value": "free"}),
+            (lambda: c.contact_properties.list(), "GET", "/v1/contact-properties", None),
+            (lambda: c.contact_properties.get("prop_1"), "GET", "/v1/contact-properties/prop_1", None),
+            (lambda: c.contact_properties.update("prop_1", {"fallback_value": None}), "PATCH", "/v1/contact-properties/prop_1", {"fallback_value": None}),
+            (lambda: c.contact_properties.delete("prop_1"), "DELETE", "/v1/contact-properties/prop_1", None),
+            # Segments
+            (lambda: c.segments.create({"name": "Customers"}), "POST", "/v1/segments", {"name": "Customers"}),
+            (lambda: c.segments.list(), "GET", "/v1/segments", None),
+            (lambda: c.segments.get("seg_1"), "GET", "/v1/segments/seg_1", None),
+            (lambda: c.segments.update("seg_1", {"name": "Paying customers"}), "PATCH", "/v1/segments/seg_1", {"name": "Paying customers"}),
+            (lambda: c.segments.delete("seg_1"), "DELETE", "/v1/segments/seg_1", None),
+            (lambda: c.segments.list_contacts("seg_1", limit=5), "GET", "/v1/segments/seg_1/contacts?limit=5", None),
+            # Topics
+            (lambda: c.topics.create({"name": "Product news", "default_subscription": "opt_in", "visibility": "public"}), "POST", "/v1/topics", {"name": "Product news", "default_subscription": "opt_in", "visibility": "public"}),
+            (lambda: c.topics.list(), "GET", "/v1/topics", None),
+            (lambda: c.topics.get("top_1"), "GET", "/v1/topics/top_1", None),
+            (lambda: c.topics.update("top_1", {"description": "Monthly"}), "PATCH", "/v1/topics/top_1", {"description": "Monthly"}),
+            (lambda: c.topics.delete("top_1"), "DELETE", "/v1/topics/top_1", None),
+            # Marketing
+            (lambda: c.marketing.usage(), "GET", "/v1/marketing/usage", None),
+            (lambda: c.marketing.get_settings(), "GET", "/v1/marketing/settings", None),
+            (lambda: c.marketing.update_settings({"postal_address": "Acme, Jakarta"}), "PUT", "/v1/marketing/settings", {"postal_address": "Acme, Jakarta"}),
+            # Broadcasts
+            (lambda: c.broadcasts.create({"name": "News", "from": "news@acme.com", "segment_id": "seg_1", "send": True, "scheduled_at": "2026-12-24T09:00:00+07:00"}), "POST", "/v1/broadcasts", {"name": "News", "from": "news@acme.com", "segment_id": "seg_1", "send": True, "scheduled_at": "2026-12-24T09:00:00+07:00"}),
+            (lambda: c.broadcasts.list(limit=10), "GET", "/v1/broadcasts?limit=10", None),
+            (lambda: c.broadcasts.get("bc_1"), "GET", "/v1/broadcasts/bc_1", None),
+            (lambda: c.broadcasts.update("bc_1", {"subject": "December news", "design": None}), "PATCH", "/v1/broadcasts/bc_1", {"subject": "December news", "design": None}),
+            (lambda: c.broadcasts.delete("bc_1"), "DELETE", "/v1/broadcasts/bc_1", None),
+            (lambda: c.broadcasts.send("bc_1"), "POST", "/v1/broadcasts/bc_1/send", None),
+            (lambda: c.broadcasts.send("bc_1", scheduled_at="2026-12-24T09:00:00+07:00"), "POST", "/v1/broadcasts/bc_1/send", {"scheduled_at": "2026-12-24T09:00:00+07:00"}),
+            (lambda: c.broadcasts.cancel("bc_1"), "POST", "/v1/broadcasts/bc_1/cancel", None),
+            (lambda: c.broadcasts.duplicate("bc_1"), "POST", "/v1/broadcasts/bc_1/duplicate", None),
+            (lambda: c.broadcasts.test("bc_1", ["me@acme.com"]), "POST", "/v1/broadcasts/bc_1/test", {"to": ["me@acme.com"]}),
+            (lambda: c.broadcasts.list_recipients("bc_1", status="bounced", offset=100), "GET", "/v1/broadcasts/bc_1/recipients?status=bounced&offset=100", None),
+            # Automations
+            (lambda: c.automations.create({"name": "Welcome", "trigger": {"type": "event", "event_name": "user.created"}, "steps": steps, "status": "active"}), "POST", "/v1/automations", {"name": "Welcome", "trigger": {"type": "event", "event_name": "user.created"}, "steps": steps, "status": "active"}),
+            (lambda: c.automations.list(status="active"), "GET", "/v1/automations?status=active", None),
+            (lambda: c.automations.get("aut_1"), "GET", "/v1/automations/aut_1", None),
+            (lambda: c.automations.update("aut_1", {"name": "Welcome series"}), "PATCH", "/v1/automations/aut_1", {"name": "Welcome series"}),
+            (lambda: c.automations.delete("aut_1"), "DELETE", "/v1/automations/aut_1", None),
+            (lambda: c.automations.activate("aut_1"), "POST", "/v1/automations/aut_1/activate", None),
+            (lambda: c.automations.pause("aut_1"), "POST", "/v1/automations/aut_1/pause", None),
+            (lambda: c.automations.list_runs("aut_1", status=["running", "failed"], limit=20), "GET", "/v1/automations/aut_1/runs?status=running%2Cfailed&limit=20", None),
+            (lambda: c.automations.get_run("aut_1", "run_1"), "GET", "/v1/automations/aut_1/runs/run_1", None),
+            (lambda: c.automations.cancel_run("aut_1", "run_1"), "POST", "/v1/automations/aut_1/runs/run_1/cancel", None),
+            # Events
+            (lambda: c.events.create({"name": "user.created", "schema": {"plan": "string"}}), "POST", "/v1/events", {"name": "user.created", "schema": {"plan": "string"}}),
+            (lambda: c.events.list(), "GET", "/v1/events", None),
+            (lambda: c.events.get("user.created"), "GET", "/v1/events/user.created", None),
+            (lambda: c.events.update("user.created", {"schema": {"plan": "string", "amount": "number"}}), "PATCH", "/v1/events/user.created", {"schema": {"plan": "string", "amount": "number"}}),
+            (lambda: c.events.delete("cev_1"), "DELETE", "/v1/events/cev_1", None),
+            (lambda: c.events.send({"event": "user.created", "contact_id": "con_1"}), "POST", "/v1/events/send", {"event": "user.created", "contact_id": "con_1"}),
+            # Inboxes
+            (lambda: c.inboxes.create({"email_address": "support@reply.acme.com", "name": "Support", "from_name": "Acme Support"}), "POST", "/v1/inboxes", {"email_address": "support@reply.acme.com", "name": "Support", "from_name": "Acme Support"}),
+            (lambda: c.inboxes.list(), "GET", "/v1/inboxes", None),
+            (lambda: c.inboxes.get("support@reply.acme.com"), "GET", "/v1/inboxes/support%40reply.acme.com", None),
+            (lambda: c.inboxes.update("ibx_1", {"from_name": ""}), "PATCH", "/v1/inboxes/ibx_1", {"from_name": ""}),
+            (lambda: c.inboxes.delete("ibx_1"), "DELETE", "/v1/inboxes/ibx_1", None),
+            (lambda: c.inboxes.send("ibx_1", {"to": "jane@example.com", "subject": "Hi", "text": "Hello"}), "POST", "/v1/inboxes/ibx_1/emails", {"to": "jane@example.com", "subject": "Hi", "text": "Hello"}),
+            (lambda: c.inboxes.list_threads("ibx_1"), "GET", "/v1/inboxes/ibx_1/threads", None),
+            (lambda: c.inboxes.list_threads("ibx_1", folders=["inbox", "archive"], labels=["lbl_1", "lbl_2"], read=False, q="order", limit=10, offset=10), "GET", "/v1/inboxes/ibx_1/threads?folders=inbox%2Carchive&labels=lbl_1%2Clbl_2&read=false&q=order&limit=10&offset=10", None),
+            (lambda: c.inboxes.search_threads("ibx_1", "refund", folders=["spam"], read=True), "GET", "/v1/inboxes/ibx_1/threads/search?query=refund&folders=spam&read=true", None),
+            (lambda: c.inboxes.get_thread("ibx_1", "thr_1"), "GET", "/v1/inboxes/ibx_1/threads/thr_1", None),
+            (lambda: c.inboxes.update_thread("ibx_1", "thr_1", {"read": True, "folder": "archive"}), "PATCH", "/v1/inboxes/ibx_1/threads/thr_1", {"read": True, "folder": "archive"}),
+            (lambda: c.inboxes.delete_thread("ibx_1", "thr_1"), "DELETE", "/v1/inboxes/ibx_1/threads/thr_1", None),
+            (lambda: c.inboxes.list_thread_emails("ibx_1", "thr_1"), "GET", "/v1/inboxes/ibx_1/threads/thr_1/emails", None),
+            (lambda: c.inboxes.get_thread_email("ibx_1", "thr_1", "inb_1"), "GET", "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1", None),
+            (lambda: c.inboxes.reply("ibx_1", "thr_1", "inb_1", {"text": "On it.", "reply_all": True}), "POST", "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/reply", {"text": "On it.", "reply_all": True}),
+            (lambda: c.inboxes.add_thread_labels("ibx_1", "thr_1", ["lbl_1"]), "POST", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": ["lbl_1"]}),
+            (lambda: c.inboxes.set_thread_labels("ibx_1", "thr_1", []), "PUT", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": []}),
+            (lambda: c.inboxes.remove_thread_label("ibx_1", "thr_1", "lbl_1"), "DELETE", "/v1/inboxes/ibx_1/threads/thr_1/labels/lbl_1", None),
+            (lambda: c.inboxes.create_label("ibx_1", {"name": "Urgent", "color": "#D93025"}), "POST", "/v1/inboxes/ibx_1/labels", {"name": "Urgent", "color": "#D93025"}),
+            (lambda: c.inboxes.list_labels("ibx_1"), "GET", "/v1/inboxes/ibx_1/labels", None),
+            (lambda: c.inboxes.update_label("ibx_1", "lbl_1", {"name": "Later"}), "PATCH", "/v1/inboxes/ibx_1/labels/lbl_1", {"name": "Later"}),
+            (lambda: c.inboxes.delete_label("ibx_1", "lbl_1"), "DELETE", "/v1/inboxes/ibx_1/labels/lbl_1", None),
+        ]
+        for invoke, method, path, body in routes:
+            with self.subTest(f"{method} {path}"):
+                self.api.calls.clear()
+                self.assertEqual(invoke(), {"ok": True})
+                [call] = self.api.calls
+                self.assertEqual((call["method"], call["raw_path"], call["body"]), (method, path, body))
+                self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
+                self.assertEqual(call["headers"].get("content-type"), None if body is None else "application/json")
+                self.assertNotIn("idempotency-key", call["headers"])
+
+    def test_idempotency_keys(self) -> None:
+        c = self.client
+        cases: List[Tuple[Callable[[], Any], str]] = [
+            (lambda: c.events.send({"event": "user.created", "email": "steve@example.com", "payload": {"plan": "pro"}}, idempotency_key="signup-usr_123"), "/v1/events/send"),
+            (lambda: c.inboxes.send("ibx_1", {"to": ["jane@example.com"], "subject": "Hi", "html": "<p>Hi</p>"}, idempotency_key="signup-usr_123"), "/v1/inboxes/ibx_1/emails"),
+            (lambda: c.inboxes.reply("ibx_1", "thr_1", "inb_1", {"text": "Thanks"}, idempotency_key="signup-usr_123"), "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/reply"),
+        ]
+        for invoke, path in cases:
+            with self.subTest(path):
+                self.api.calls.clear()
+                invoke()
+                [call] = self.api.calls
+                self.assertEqual((call["method"], call["path"]), ("POST", path))
+                self.assertEqual(call["headers"]["idempotency-key"], "signup-usr_123")
+
+    def test_import_csv_as_multipart(self) -> None:
+        imported = {"id": "imp_1", "status": "completed", "rows": 2, "created": 2}
+        self.api.respond = lambda call: json_response(201, imported)
+        csv = "Email,Plan\njane@example.com,pro\n"
+        res = self.client.contacts.import_csv(
+            csv,
+            filename='my "list".csv',
+            column_map={"email": "Email", "properties": {"plan": "Plan"}},
+            on_conflict="skip",
+            segments=[{"id": "seg_1"}],
+            topics=[{"id": "top_1", "subscription": "opt_in"}],
+        )
+        self.assertEqual(res, imported)
+        [call] = self.api.calls
+        self.assertEqual((call["method"], call["path"]), ("POST", "/v1/contacts/imports"))
+        content_type = call["headers"]["content-type"]
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        message = email.message_from_bytes(b"Content-Type: " + content_type.encode() + b"\r\n\r\n" + call["body"], policy=email.policy.HTTP)
+        parts = {part.get_param("name", header="content-disposition"): part for part in message.iter_parts()}
+        self.assertEqual(sorted(parts), ["column_map", "file", "on_conflict", "segments", "topics"])
+        self.assertEqual(json.loads(parts["column_map"].get_content()), {"email": "Email", "properties": {"plan": "Plan"}})
+        self.assertEqual(parts["on_conflict"].get_content().strip(), "skip")
+        self.assertEqual(json.loads(parts["segments"].get_content()), [{"id": "seg_1"}])
+        self.assertEqual(json.loads(parts["topics"].get_content()), [{"id": "top_1", "subscription": "opt_in"}])
+        self.assertEqual(parts["file"].get_filename(), 'my "list".csv')
+        self.assertEqual(parts["file"].get_payload(decode=True), csv.encode())
+
+    def test_import_csv_sends_only_the_file_by_default(self) -> None:
+        self.client.contacts.import_csv(b"email\njane@example.com\n")
+        [call] = self.api.calls
+        self.assertIn(b'name="file"; filename="contacts.csv"', call["body"])
+        self.assertNotIn(b"column_map", call["body"])
+
+    def test_marketing_errors(self) -> None:
+        cases: List[Tuple[int, str, Callable[[], Any]]] = [
+            (403, "marketing_limit_reached", lambda: self.client.contacts.create({"email": "jane@example.com"})),
+            (402, "card_required", lambda: self.client.broadcasts.send("bc_1")),
+            (409, "broadcast_not_editable", lambda: self.client.broadcasts.update("bc_1", {"subject": "s"})),
+            (403, "live_key_required", lambda: self.client.inboxes.send("ibx_1", {"to": "a@example.com", "subject": "s", "text": "t"})),
+        ]
+        for status, code, invoke in cases:
+            with self.subTest(code):
+                error = json_response(status, {"error": {"code": code, "message": "Refused."}})
+                self.api.respond = lambda call: error
+                with self.assertRaises(PostilonError) as ctx:
+                    invoke()
+                self.assertEqual((ctx.exception.status, ctx.exception.code), (status, code))
 
 
 class InboundTest(unittest.TestCase):

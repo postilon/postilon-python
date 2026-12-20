@@ -1,10 +1,30 @@
 """Python client for the Postilon transactional email API (https://postilon.com/docs)."""
 
-from ._client import Domains, Emails, Files, Inbound, Postilon, Streams, Suppressions, Templates, Webhooks
+from ._client import (
+    Analytics,
+    Automations,
+    Broadcasts,
+    ContactProperties,
+    Contacts,
+    Domains,
+    Emails,
+    Events,
+    Files,
+    Inboxes,
+    Inbound,
+    Marketing,
+    Postilon,
+    Segments,
+    Streams,
+    Suppressions,
+    Templates,
+    Topics,
+    Webhooks,
+)
 from ._errors import PostilonError
 from ._signature import verify_webhook_signature
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "Postilon",
@@ -18,5 +38,15 @@ __all__ = [
     "Webhooks",
     "Inbound",
     "Streams",
+    "Analytics",
+    "Contacts",
+    "ContactProperties",
+    "Segments",
+    "Topics",
+    "Marketing",
+    "Broadcasts",
+    "Automations",
+    "Events",
+    "Inboxes",
     "__version__",
 ]

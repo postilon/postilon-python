@@ -32,7 +32,7 @@ email = postilon.emails.send({
 
 Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to`, `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables`, `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
 
-The client also covers `emails.send_batch`, `get`, `list` and `cancel`, and `domains`, `templates`, `files`, `suppressions`, `webhooks`, `inbound` and `streams`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+The client also covers `emails.send_batch`, `get`, `list` and `cancel`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings). `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
 
 ## Streams
 
@@ -129,10 +129,63 @@ Turn on inbound for a verified domain (or a subdomain of it), and add the MX rec
 
 ```python
 domain = postilon.domains.update("dom_…", {"inbound_domain": "reply.acme.com"})
-# domain["inbound_record"]: {"type": "MX", "name": "reply.acme.com", "value": "inbound.postilon.com", "priority": 10, …}
+# domain["inbound_record"]: {"type": "MX", "name": "reply.acme.com", "value": "inbound-smtp.us-east-1.amazonaws.com", "priority": 10, …}
 ```
 
 Each message then reaches your webhooks as `email.received`, with its text and HTML (up to 256 KB), attachment list, SPF, DKIM and DMARC results and a `spam` flag. Read received email with `postilon.inbound.list`, `get`, `attachment(id, index)` and `raw(id)`; the last two return `bytes` (`email.message_from_bytes` parses the raw message). See [Inbound email](https://postilon.com/docs/inbound).
+
+## Contacts and broadcasts
+
+Broadcasts go to a [segment](https://postilon.com/docs/audience) of your contacts. A contact is named by its ID or its email address:
+
+```python
+segment = postilon.segments.create({"name": "Customers"})
+postilon.contacts.create({"email": "jane@example.com", "first_name": "Jane", "segments": [{"id": segment["id"]}]})
+postilon.contacts.update("jane@example.com", {"properties": {"plan": "pro"}})
+
+broadcast = postilon.broadcasts.create({
+    "name": "December news",
+    "from": "Acme <news@acme.com>",
+    "subject": "What is new",
+    "segment_id": segment["id"],
+    "html": '<p>Hi {{ contact.first_name | "there" }}</p><p><a href="{{ unsubscribe_url }}">Unsubscribe</a></p>',
+})
+postilon.broadcasts.test(broadcast["id"], ["you@acme.com"])
+postilon.broadcasts.send(broadcast["id"], scheduled_at="2026-12-24T09:00:00+07:00")  # or now, without scheduled_at
+```
+
+`contacts.import_csv(data, column_map=…, on_conflict="skip")` imports a CSV (bytes or str). A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `status_reason`. See [Broadcasts](https://postilon.com/docs/broadcasts).
+
+## Automations and events
+
+Send a custom event when something happens in your app; every active [automation](https://postilon.com/docs/automations) on it starts a run for the contact. An idempotency key built from your own record makes a retry start nothing more for 24 hours:
+
+```python
+postilon.events.send(
+    {"event": "user.created", "email": "steve@example.com", "payload": {"plan": "pro"}},
+    idempotency_key="signup-usr_123",
+)
+# {"object": "event", "event": "user.created", "runs_started": 1}
+```
+
+Name the contact with `email` or `contact_id`, not both. `automations` has `create`, `activate`, `pause`, `list_runs(id, status=["running", "failed"])`, `get_run` and `cancel_run`.
+
+## Inboxes
+
+An [inbox](https://postilon.com/docs/inboxes) keeps the mail to an address on an inbound domain in threads. An inbox is named by its ID or its address:
+
+```python
+postilon.inboxes.create({"email_address": "support@reply.acme.com", "name": "Support", "from_name": "Acme Support"})
+
+threads = postilon.inboxes.list_threads("support@reply.acme.com", folders=["inbox"], read=False)
+for thread in threads["data"]:
+    messages = postilon.inboxes.list_thread_emails("support@reply.acme.com", thread["id"])
+    last = messages["data"][-1]
+    postilon.inboxes.reply("support@reply.acme.com", thread["id"], last["id"], {"text": "Thanks, we are on it."}, idempotency_key=f"ack-{last['id']}")
+    postilon.inboxes.update_thread("support@reply.acme.com", thread["id"], {"folder": "archive"})
+```
+
+`inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
 
 ## License
 
