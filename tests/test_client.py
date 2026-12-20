@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.9.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.10.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -132,6 +132,10 @@ class ClientTest(unittest.TestCase):
             (lambda: c.emails.send_batch({"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "template_id": "tmpl_1", "batch": [{"to": "b@example.com", "variables": {"name": "Jane", "total": 19.9, "count": 3}}]}),
             (lambda: c.emails.send_batch([{"from": "a@acme.com", "to": ["b@example.com"], "cc": "c@example.com", "subject": "Receipt", "html": "<p>Hi</p>", "tags": [{"name": "kind", "value": "receipt"}]}, {"from": "news@acme.com", "to": "d@example.com", "template_id": "tmpl_1", "variables": {"name": "Dee"}, "scheduled_at": "in 1 hour"}]), "POST", "/v1/emails/batch", [{"from": "a@acme.com", "to": ["b@example.com"], "cc": "c@example.com", "subject": "Receipt", "html": "<p>Hi</p>", "tags": [{"name": "kind", "value": "receipt"}]}, {"from": "news@acme.com", "to": "d@example.com", "template_id": "tmpl_1", "variables": {"name": "Dee"}, "scheduled_at": "in 1 hour"}]),
             (lambda: c.emails.send_batch(({"from": "a@acme.com", "to": "b@example.com", "subject": "s", "text": "t"},)), "POST", "/v1/emails/batch", [{"from": "a@acme.com", "to": "b@example.com", "subject": "s", "text": "t"}]),
+            (lambda: c.emails.send({"from": "a@acme.com", "to": "b@example.com", "reply_to": ["r@acme.com", "Ops <ops@acme.com>"], "template": {"id": "tmpl_1", "variables": {"name": "Bo", "total": 9}}}), "POST", "/v1/emails", {"from": "a@acme.com", "to": "b@example.com", "reply_to": ["r@acme.com", "Ops <ops@acme.com>"], "template": {"id": "tmpl_1", "variables": {"name": "Bo", "total": 9}}}),
+            (lambda: c.emails.send_batch({"from": "a@acme.com", "reply_to": ["r@acme.com"], "template": {"id": "tmpl_1"}, "batch": [{"to": "b@example.com", "variables": {"name": "Bo"}}]}), "POST", "/v1/emails/batch", {"from": "a@acme.com", "reply_to": ["r@acme.com"], "template": {"id": "tmpl_1"}, "batch": [{"to": "b@example.com", "variables": {"name": "Bo"}}]}),
+            (lambda: c.emails.send_batch([{"from": "a@acme.com", "to": "b@example.com", "reply_to": ["r@acme.com", "s@acme.com"], "template": {"id": "tmpl_1", "variables": {"name": "Bo"}}}]), "POST", "/v1/emails/batch", [{"from": "a@acme.com", "to": "b@example.com", "reply_to": ["r@acme.com", "s@acme.com"], "template": {"id": "tmpl_1", "variables": {"name": "Bo"}}}]),
+            (lambda: c.broadcasts.update("bc_1", {"reply_to": ["r@acme.com", "s@acme.com"]}), "PATCH", "/v1/broadcasts/bc_1", {"reply_to": ["r@acme.com", "s@acme.com"]}),
             (lambda: c.emails.update("msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}), "PATCH", "/v1/emails/msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
             (lambda: c.domains.create({"domain_name": "acme.com"}), "POST", "/v1/domains", {"domain_name": "acme.com"}),

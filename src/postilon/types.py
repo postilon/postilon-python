@@ -60,20 +60,33 @@ Attachment = Union[InlineAttachment, FileAttachment]
 _SendEmailRequired = TypedDict("_SendEmailRequired", {"from": str, "to": Union[str, List[str]]})
 
 
+class _TemplateRefRequired(TypedDict):
+    id: str
+
+
+class TemplateRef(_TemplateRefRequired, total=False):
+    """A template to send with, as Resend's ``template``: a Postilon template ID and its variables."""
+
+    variables: Mapping[str, Union[str, float]]
+
+
 class SendEmailParams(_SendEmailRequired, total=False):
     """``from`` is ``hello@acme.com`` or ``Acme <hello@acme.com>``; with a live key its domain must
-    be verified. ``subject`` is required unless ``template_id`` is set."""
+    be verified. ``subject`` is required unless a template is set."""
 
     cc: Union[str, List[str]]
     bcc: Union[str, List[str]]
     subject: str
     html: str
     text: str
-    reply_to: str
+    reply_to: Union[str, List[str]]
+    """One address or a list of up to 10."""
     template_id: str
     """Renders the template's published version."""
     variables: Mapping[str, Union[str, float]]
     """Values for ``{{ variable }}`` placeholders, as strings or numbers."""
+    template: TemplateRef
+    """Resend's form of ``template_id`` and ``variables``; give one form or the other."""
     attachments: List[Attachment]
     headers: Dict[str, str]
     tags: List[Tag]
@@ -113,10 +126,13 @@ class SendBatchParams(_SendBatchRequired, total=False):
     """``batch`` holds 1 to 100 emails, each with its own recipient, variables and optional
     ``scheduled_at``, all sent in one ``stream``."""
 
+    reply_to: Union[str, List[str]]
     subject: str
     html: str
     text: str
     template_id: str
+    template: TemplateRef
+    """Resend's form of ``template_id``: only its ``id``, as the variables go on each recipient."""
     stream: str
 
 
@@ -958,7 +974,7 @@ UpdateBroadcastParams = TypedDict(
     {
         "name": str,
         "from": str,
-        "reply_to": str,
+        "reply_to": Union[str, List[str]],
         "subject": str,
         "preview_text": str,
         "segment_id": str,
