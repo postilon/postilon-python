@@ -91,7 +91,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.7.0"
+USER_AGENT = "postilon-python/1.7.1"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -657,7 +657,7 @@ class Broadcasts(_Resource):
         return cast(Deleted, self._t.request("DELETE", f"/v1/broadcasts/{_id(broadcast_id)}"))
 
     def send(self, broadcast_id: str, *, scheduled_at: Optional[str] = None) -> Broadcast:
-        """Sends now, or at ``scheduled_at`` (RFC 3339, at most 30 days ahead)."""
+        """Sends now, or at ``scheduled_at`` (RFC 3339 or a phrase such as ``in 1 hour``, at most 30 days ahead)."""
         body = {"scheduled_at": scheduled_at} if scheduled_at is not None else None
         return cast(Broadcast, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/send", body=body))
 

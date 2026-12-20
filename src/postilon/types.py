@@ -273,6 +273,8 @@ class Template(TypedDict, total=False):
     html_template: str
     text_template: str
     variables: List[TemplateVariable]
+    design: Optional[Dict[str, Any]]
+    """The dashboard's visual editor's blocks and theme; ``None`` for a template written as HTML."""
     status: Literal["draft", "published"]
     """``draft`` until first published, then ``published``."""
     published_at: Optional[str]
@@ -309,7 +311,7 @@ class UpdateEmailParams(TypedDict):
     """Reschedules a ``scheduled`` email."""
 
     scheduled_at: str
-    """RFC 3339 time in the future, such as ``2026-11-02T09:00:00Z``."""
+    """A time in the future: RFC 3339 such as ``2026-11-02T09:00:00Z``, or a phrase such as ``in 2 hours``."""
 
 
 # Files
