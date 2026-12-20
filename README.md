@@ -34,9 +34,23 @@ Requests are plain dicts with the API's own field names (`from` is a Python keyw
 
 The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
 
+## Batch
+
+`emails.send_batch` sends up to 100 emails, all or nothing. As in Resend, give a list of emails, each with every field of `send` except `attachments`:
+
+```python
+result = postilon.emails.send_batch([
+    {"from": "Acme <hello@acme.com>", "to": "jane@example.com", "subject": "Your receipt", "html": "<p>Thanks.</p>"},
+    {"from": "Acme <news@acme.com>", "to": "omar@example.com", "template_id": "tmpl_1", "variables": {"name": "Omar"}, "scheduled_at": "tomorrow at 9am"},
+])
+# result["data"] has an "id" per email, in order
+```
+
+A dict with shared content and a `batch` of recipients works too: `send_batch({"from": …, "subject": …, "html": …, "batch": [{"to": …, "variables": …, "scheduled_at": …}]})`.
+
 ## Scheduling and templates
 
-With `scheduled_at`, an RFC 3339 time or a phrase such as `"in 1 hour"` or `"tomorrow at 9am"` (as in Resend; also per email in `send_batch`), the email waits as `scheduled`. Until it goes out, `emails.update` moves it to another time in the future (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `emails.cancel` cancels it:
+With `scheduled_at`, an RFC 3339 time or a phrase such as `"in 1 hour"` or `"tomorrow at 9am"` (as in Resend; also per email in `send_batch`), the email waits as `scheduled`, at most 30 days ahead. Until it goes out, `emails.update` moves it to another time in the future and at most 30 days ahead (`400 invalid_scheduled_at` otherwise; `409 cannot_reschedule` once it is no longer scheduled), and `emails.cancel` cancels it:
 
 ```python
 postilon.emails.update(email["id"], {"scheduled_at": "2026-11-02T09:00:00Z"})
@@ -74,7 +88,7 @@ postilon.emails.list(stream="receipts")
 postilon.suppressions.create({"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "receipts"})
 ```
 
-Without `stream`, an email goes in the API key's stream, or else in `transactional`; `send_batch` takes one `stream` for the whole batch. A key bound to a stream can send only in it (`403 stream_restricted`). A suppression without `stream` applies to every stream. Emails and email webhook events carry their `stream`. `streams` also has `list()`, `get(name)`, `update(name, {"description": …})` and `delete(name)`, which fails with `409 stream_in_use` while an active API key sends in the stream.
+Without `stream`, an email goes in the API key's stream, or else in `transactional`; `send_batch` with shared content takes one `stream` for the whole batch. A key bound to a stream can send only in it (`403 stream_restricted`). A suppression without `stream` applies to every stream. Emails and email webhook events carry their `stream`. `streams` also has `list()`, `get(name)`, `update(name, {"description": …})` and `delete(name)`, which fails with `409 stream_in_use` while an active API key sends in the stream.
 
 ## Test keys
 

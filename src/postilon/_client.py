@@ -91,7 +91,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.8.0"
+USER_AGENT = "postilon-python/1.9.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -212,8 +212,10 @@ class Emails(_Resource):
         with the same key and body returns the original response instead of sending again."""
         return cast(SendEmailResponse, self._t.request("POST", "/v1/emails", body=params, idempotency_key=idempotency_key))
 
-    def send_batch(self, params: SendBatchParams) -> SendBatchResponse:
-        """``POST /v1/emails/batch``: up to 100 emails, all or nothing."""
+    def send_batch(self, params: Union[Sequence[SendEmailParams], SendBatchParams]) -> SendBatchResponse:
+        """``POST /v1/emails/batch``: up to 100 emails, all or nothing. Either a list of whole emails, each
+        with its own ``from``, ``to``, content and ``scheduled_at`` (as Resend's batch send, without
+        ``attachments``), or shared content with a ``batch`` of recipients."""
         return cast(SendBatchResponse, self._t.request("POST", "/v1/emails/batch", body=params))
 
     def get(self, email_id: str) -> Email:
