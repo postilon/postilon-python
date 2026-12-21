@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.10.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.11.0")
         self.assertEqual(call["body"], params)
 
     def test_no_idempotency_key_unless_given(self) -> None:
@@ -139,12 +139,16 @@ class ClientTest(unittest.TestCase):
             (lambda: c.emails.update("msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}), "PATCH", "/v1/emails/msg_1", {"scheduled_at": "2026-11-02T09:00:00Z"}),
             (lambda: c.emails.cancel("msg_1"), "POST", "/v1/emails/msg_1/cancel", None),
             (lambda: c.domains.create({"domain_name": "acme.com"}), "POST", "/v1/domains", {"domain_name": "acme.com"}),
+            (lambda: c.domains.create({"domain_name": "acme.com", "custom_return_path": "send"}), "POST", "/v1/domains", {"domain_name": "acme.com", "custom_return_path": "send"}),
             (lambda: c.domains.list(), "GET", "/v1/domains", None),
             (lambda: c.domains.get("dom_1"), "GET", "/v1/domains/dom_1", None),
             (lambda: c.domains.verify("dom_1"), "POST", "/v1/domains/dom_1/verify", None),
             (lambda: c.domains.update("dom_1", {"inbound_domain": "reply.acme.com"}), "PATCH", "/v1/domains/dom_1", {"inbound_domain": "reply.acme.com"}),
             (lambda: c.domains.delete("dom_1"), "DELETE", "/v1/domains/dom_1", None),
             (lambda: c.templates.create({"name": "Welcome"}), "POST", "/v1/templates", {"name": "Welcome"}),
+            (lambda: c.templates.create({"name": "Reset", "alias": "reset-password"}), "POST", "/v1/templates", {"name": "Reset", "alias": "reset-password"}),
+            (lambda: c.templates.get("reset-password"), "GET", "/v1/templates/reset-password", None),
+            (lambda: c.templates.update("reset-password", {"alias": None}), "PATCH", "/v1/templates/reset-password", {"alias": None}),
             (lambda: c.templates.create({"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}), "POST", "/v1/templates", {"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}),
             (lambda: c.templates.update("tmpl_1", {"design": None}), "PATCH", "/v1/templates/tmpl_1", {"design": None}),
             (lambda: c.templates.list(limit=5), "GET", "/v1/templates?limit=5", None),

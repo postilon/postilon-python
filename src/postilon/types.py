@@ -62,10 +62,11 @@ _SendEmailRequired = TypedDict("_SendEmailRequired", {"from": str, "to": Union[s
 
 class _TemplateRefRequired(TypedDict):
     id: str
+    """The template's ID or its alias."""
 
 
 class TemplateRef(_TemplateRefRequired, total=False):
-    """A template to send with, as Resend's ``template``: a Postilon template ID and its variables."""
+    """A template to send with, as Resend's ``template``: a Postilon template ID or alias and its variables."""
 
     variables: Mapping[str, Union[str, float]]
 
@@ -82,7 +83,7 @@ class SendEmailParams(_SendEmailRequired, total=False):
     reply_to: Union[str, List[str]]
     """One address or a list of up to 10."""
     template_id: str
-    """Renders the template's published version."""
+    """Renders the template's published version: its ID or its alias."""
     variables: Mapping[str, Union[str, float]]
     """Values for ``{{ variable }}`` placeholders, as strings or numbers."""
     template: TemplateRef
@@ -222,8 +223,14 @@ class Domain(TypedDict, total=False):
     created_at: str
 
 
-class CreateDomainParams(TypedDict):
+class _CreateDomainRequired(TypedDict):
     domain_name: str
+
+
+class CreateDomainParams(_CreateDomainRequired, total=False):
+    custom_return_path: str
+    """The return path's subdomain, as in Resend (``send`` makes it ``send.<domain>``); ``bounces``
+    when left out. It cannot be changed once the domain is added."""
 
 
 class UpdateDomainParams(TypedDict, total=False):
@@ -287,6 +294,8 @@ class Template(TypedDict, total=False):
     id: str
     workspace_id: str
     name: str
+    alias: Optional[str]
+    """Usable wherever the template's ID is; ``None`` for none."""
     subject_template: str
     html_template: str
     text_template: str
@@ -307,6 +316,9 @@ class _CreateTemplateRequired(TypedDict):
 
 
 class CreateTemplateParams(_CreateTemplateRequired, total=False):
+    alias: str
+    """Unique in the workspace (``409 template_alias_taken``): 1 to 64 lowercase letters, digits,
+    hyphens and underscores, such as ``reset-password``."""
     subject_template: str
     html_template: str
     text_template: str
@@ -321,6 +333,8 @@ class UpdateTemplateParams(TypedDict, total=False):
     replaces the list (``[]`` clears it)."""
 
     name: str
+    alias: Optional[str]
+    """Replaces the alias; ``None`` or ``""`` removes it."""
     subject_template: str
     html_template: str
     text_template: str
@@ -1036,7 +1050,7 @@ class _AutomationStepRequired(TypedDict):
         "contact_delete",
     ]
     config: Dict[str, Any]
-    """``send_email``: ``from``, ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
+    """``send_email``: ``from``, ``reply_to`` (an address or a list), ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
     ``condition``: a rule, or ``and`` / ``or`` of rules; ``wait_for_event``: ``event_name``, optional
     ``timeout`` (``"3 days"``, at most and by default ``"30 days"``) and ``filter_rule`` (a condition on
     the event that arrives); ``add_to_segment``: ``{"segment_id": "seg_…"}``; ``contact_update``: any of

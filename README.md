@@ -32,7 +32,7 @@ email = postilon.emails.send({
 
 Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to` (one address or a list), `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables` (strings or numbers) or, as in Resend, `"template": {"id": ..., "variables": {...}}`, `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
 
-The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (`create` takes Resend's `custom_return_path`, the return path's subdomain; with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
 
 ## Batch
 
@@ -74,7 +74,7 @@ postilon.templates.publish(template["id"])
 postilon.emails.send({"from": "shop@acme.com", "to": "jane@example.com", "template_id": template["id"], "variables": {"order_id": "A-1001", "total": 3}})
 ```
 
-A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `templates` also has `list`, `get`, `update` (the draft), `duplicate` (a new draft named "… (copy)") and `delete`.
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `templates` also has `list`, `get`, `update` (the draft), `duplicate` (a new draft named "… (copy)") and `delete`. A template's optional `alias` (such as `reset-password`, set in `create` or `update`; `None` removes it) works wherever its ID does: in `template_id`, `template["id"]` and every `templates` method.
 
 ## Streams
 
