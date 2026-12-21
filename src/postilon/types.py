@@ -510,6 +510,11 @@ class Webhook(TypedDict, total=False):
     """``whsec_…``: the key for ``verify_signature``."""
     subscribed_events: List[SubscribedEvent]
     is_active: bool
+    failing_since: str
+    """When the endpoint's current run of failed deliveries began; absent after a ``2xx``.
+    Postilon turns it off after three days."""
+    disabled_reason: str
+    """Why Postilon turned the endpoint off; absent while it is on or when a member turned it off."""
     created_at: str
 
 
