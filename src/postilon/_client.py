@@ -39,12 +39,14 @@ from .types import (
     CustomEvent,
     Deleted,
     Domain,
+    DmarcReport,
     DomainConnectLink,
     DomainVerification,
     CheckEmailParams,
     Email,
     EmailCheck,
     EmailValidation,
+    EmailValidationList,
     FileObject,
     Folder,
     CreateForwardingRuleParams,
@@ -108,7 +110,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.13.0"
+USER_AGENT = "postilon-python/1.14.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -270,11 +272,16 @@ class Emails(_Resource):
         days: Optional[int] = None,
         tag: Optional[str] = None,
         template_id: Optional[str] = None,
+        from_: Optional[str] = None,
+        to: Optional[str] = None,
+        tz: Optional[str] = None,
     ) -> ListPage:
         """``GET /v1/emails``, newest first. ``q`` searches the subject, ID, sender and recipients;
         ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``api_key_id``
         keeps emails sent with that API key; ``days`` keeps emails from the last N days;
-        ``tag`` keeps one tag, as ``name:value`` or a name; ``template_id`` one template's emails."""
+        ``tag`` keeps one tag, as ``name:value`` or a name; ``template_id`` one template's emails.
+        ``from_`` and ``to`` keep emails created from and up to a day (``YYYY-MM-DD``, both included);
+        ``tz`` is their IANA time zone (default UTC)."""
         query: Query = {
             "limit": limit,
             "offset": offset,
@@ -286,6 +293,9 @@ class Emails(_Resource):
             "days": days,
             "tag": tag,
             "template_id": template_id,
+            "from": from_,
+            "to": to,
+            "tz": tz,
         }
         return cast(ListPage, self._t.request("GET", "/v1/emails", query=query))
 
@@ -310,6 +320,12 @@ class Emails(_Resource):
         10 a second."""
         return cast(EmailValidation, self._t.request("POST", "/v1/emails/validate", body={"email": email}))
 
+    def validate_batch(self, emails: List[str]) -> EmailValidationList:
+        """``POST /v1/emails/validate/batch``: ``validate`` for 1 to 100 addresses at once, about 10 a
+        second. Credits for all are needed at the start; an address listed twice costs once, and one
+        without an answer nothing."""
+        return cast(EmailValidationList, self._t.request("POST", "/v1/emails/validate/batch", body={"emails": emails}))
+
     def export_csv(
         self,
         *,
@@ -321,6 +337,9 @@ class Emails(_Resource):
         days: Optional[int] = None,
         tag: Optional[str] = None,
         template_id: Optional[str] = None,
+        from_: Optional[str] = None,
+        to: Optional[str] = None,
+        tz: Optional[str] = None,
     ) -> str:
         """``GET /v1/emails/export.csv``: the workspace's emails as CSV text, newest first; all of them,
         or those the filters of ``list`` match."""
@@ -333,6 +352,9 @@ class Emails(_Resource):
             "days": days,
             "tag": tag,
             "template_id": template_id,
+            "from": from_,
+            "to": to,
+            "tz": tz,
         }
         return cast(bytes, self._t.request("GET", "/v1/emails/export.csv", query=query, raw=True)).decode("utf-8")
 
@@ -359,6 +381,11 @@ class Domains(_Resource):
     def get_zone_file(self, domain_id: str) -> str:
         """The records DNS does not have yet as a zone file (BIND's format), to import at a DNS provider."""
         return cast(bytes, self._t.request("GET", f"/v1/domains/{_id(domain_id)}/zone-file", raw=True)).decode("utf-8")
+
+    def get_dmarc_report(self, domain_id: str, *, days: Optional[int] = None) -> DmarcReport:
+        """``GET /v1/domains/{id}/dmarc``: what mail providers reported about the mail sent in the
+        domain's name in the last ``days`` (7, 30 or 90; default 30), by sender, and its DMARC record."""
+        return cast(DmarcReport, self._t.request("GET", f"/v1/domains/{_id(domain_id)}/dmarc", query={"days": days}))
 
     def update(self, domain_id: str, params: UpdateDomainParams) -> Domain:
         """Turns open or click tracking on or off, or inbound email (``inbound_domain``, ``""`` for off)."""

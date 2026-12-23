@@ -377,6 +377,47 @@ class DomainConnectLink(TypedDict, total=False):
     """Only when supported; empty when DNS has every record."""
 
 
+class DmarcSource(TypedDict):
+    """A sender of mail in a domain's name."""
+
+    name: str
+    """``Postilon``, the organization the servers belong to, such as ``google.com``, or an IP address."""
+    postilon: bool
+    ips: int
+    """How many IP addresses it sent from."""
+    messages: int
+    passed: int
+    dkim: int
+    spf: int
+    quarantined: int
+    rejected: int
+
+
+class DmarcReport(TypedDict):
+    """A domain's DMARC record, and what mail providers reported about the mail sent in its name."""
+
+    host: str
+    """Where the record is, or belongs: ``_dmarc.<domain>``."""
+    record: str
+    """The record DNS has now, ``""`` without one."""
+    policy: str
+    """``none``, ``quarantine``, ``reject``, or ``""`` without a record."""
+    reporting: bool
+    """The record sends reports to Postilon."""
+    suggested_record: str
+    """The record that also sends reports to Postilon."""
+    days: int
+    reports: int
+    reporters: List[str]
+    first_report_at: Optional[str]
+    last_report_at: Optional[str]
+    messages: int
+    passed: int
+    """Messages that passed DMARC: SPF or DKIM, for the domain itself."""
+    sources: List[DmarcSource]
+    """The senders with most messages first, at most 100."""
+
+
 class DomainVerification(TypedDict):
     domain: Domain
     dns_verification: Dict[str, Any]
@@ -456,7 +497,8 @@ class AddressChecks(TypedDict):
 
 class EmailValidation(TypedDict):
     email: str
-    result: Literal["deliverable", "risky", "undeliverable"]
+    result: Literal["deliverable", "risky", "undeliverable", "unknown"]
+    """``unknown`` only comes from ``validate_batch``."""
     reason: Optional[str]
     """Why it is not deliverable: ``invalid_syntax``, ``no_mail_server``, ``mailbox_not_found``,
     ``disposable``, ``random``, ``role_address`` or ``low_confidence``; new ones may be added."""
@@ -464,6 +506,13 @@ class EmailValidation(TypedDict):
     """``None`` when the address was not looked up."""
     credits_used: int
     """40, or 0 with a test key or when the address was not looked up."""
+
+
+class EmailValidationList(TypedDict):
+    data: List[EmailValidation]
+    """In the order of the request. An address without an answer has the ``result`` ``unknown`` and the
+    ``reason`` ``unavailable``, and cost nothing."""
+    credits_used: int
 
 
 class TemplateVariable(TypedDict):
@@ -1241,6 +1290,11 @@ class Contact(TypedDict, total=False):
     properties: Dict[str, PropertyValue]
     created_at: str
     updated_at: str
+    last_opened_at: Optional[str]
+    """When the contact last opened a broadcast or automation email, to the hour; opens by the email app
+    itself don't count."""
+    last_clicked_at: Optional[str]
+    """When the contact last clicked in a broadcast or automation email, to the hour."""
 
 
 class SegmentRef(TypedDict):
