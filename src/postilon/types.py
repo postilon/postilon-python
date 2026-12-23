@@ -1390,8 +1390,7 @@ class FormConfirmation(_FormConfirmationFrom, total=False):
     pending_message: str
 
 
-class UpdateFormParams(TypedDict, total=False):
-    name: str
+class _FormFields(TypedDict, total=False):
     status: Literal["active", "paused"]
     title: str
     description: str
@@ -1408,11 +1407,15 @@ class UpdateFormParams(TypedDict, total=False):
     confirmation: FormConfirmation
 
 
+class UpdateFormParams(_FormFields, total=False):
+    name: str
+
+
 class _CreateFormRequired(TypedDict):
     name: str
 
 
-class CreateFormParams(_CreateFormRequired, UpdateFormParams, total=False):
+class CreateFormParams(_CreateFormRequired, _FormFields, total=False):
     pass
 
 
