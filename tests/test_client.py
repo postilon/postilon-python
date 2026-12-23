@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.14.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.15.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -343,6 +343,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.broadcasts.send("bc_1"), "POST", "/v1/broadcasts/bc_1/send", None),
             (lambda: c.broadcasts.send("bc_1", scheduled_at="2026-12-24T09:00:00+07:00"), "POST", "/v1/broadcasts/bc_1/send", {"scheduled_at": "2026-12-24T09:00:00+07:00"}),
             (lambda: c.broadcasts.cancel("bc_1"), "POST", "/v1/broadcasts/bc_1/cancel", None),
+            (lambda: c.broadcasts.choose_winner("bc_1", "b"), "POST", "/v1/broadcasts/bc_1/winner", {"winner": "b"}),
             (lambda: c.broadcasts.duplicate("bc_1"), "POST", "/v1/broadcasts/bc_1/duplicate", None),
             (lambda: c.broadcasts.test("bc_1", ["me@acme.com"]), "POST", "/v1/broadcasts/bc_1/test", {"to": ["me@acme.com"]}),
             (lambda: c.broadcasts.list_recipients("bc_1", status="bounced", offset=100), "GET", "/v1/broadcasts/bc_1/recipients?status=bounced&offset=100", None),

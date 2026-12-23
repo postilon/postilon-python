@@ -1604,11 +1604,17 @@ class BroadcastStats(TypedDict):
 
 class BroadcastABTestParams(TypedDict, total=False):
     """Version B of a broadcast, and how it is tested: a sample of the segment gets version A (the
-    broadcast's own subject and preview text) or B, half each, and the better one goes to the rest."""
+    broadcast's own subject, preview text and content) or B, half each, and the better one goes to the rest."""
 
     subject: str
     """Left out or empty, the same as version A's; ``preview_text`` too."""
     preview_text: str
+    html: str
+    """Version B's content; with neither ``html`` nor ``text``, the same as version A's. With only one of them,
+    version B goes out without the other. It needs an unsubscribe link of its own."""
+    text: str
+    design: Optional[Dict[str, Any]]
+    """The visual editor's design of version B's ``html``."""
     sample_percent: int
     """10 to 100, 20 by default. With 100, the whole segment gets A or B."""
     metric: Literal["opened", "clicked"]

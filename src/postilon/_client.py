@@ -110,7 +110,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.14.0"
+USER_AGENT = "postilon-python/1.15.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -861,6 +861,10 @@ class Broadcasts(_Resource):
     def cancel(self, broadcast_id: str) -> BroadcastCancelResult:
         """Stops a scheduled broadcast, or a sent one's emails still waiting to go out."""
         return cast(BroadcastCancelResult, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/cancel"))
+
+    def choose_winner(self, broadcast_id: str, winner: Literal["a", "b"]) -> Broadcast:
+        """Ends an A/B test early: the version goes to the rest of the segment now."""
+        return cast(Broadcast, self._t.request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/winner", body={"winner": winner}))
 
     def duplicate(self, broadcast_id: str) -> Broadcast:
         """Copies the broadcast into a new draft."""
