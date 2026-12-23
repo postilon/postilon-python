@@ -36,12 +36,17 @@ class Tag(TypedDict):
     value: str
 
 
-class InlineAttachment(TypedDict):
-    """A file sent inline, its ``content`` encoded in Base64."""
-
+class _InlineAttachmentBase(TypedDict):
     filename: str
     content_type: str
     content: str
+
+
+class InlineAttachment(_InlineAttachmentBase, total=False):
+    """A file sent inline, its ``content`` encoded in Base64."""
+
+    content_id: str
+    """Shows an image inside the HTML, as ``cid:<content_id>``, instead of as an attachment."""
 
 
 class _FileAttachmentBase(TypedDict):
@@ -53,9 +58,26 @@ class FileAttachment(_FileAttachmentBase, total=False):
 
     filename: str
     content_type: str
+    content_id: str
+    """Shows an image inside the HTML, as ``cid:<content_id>``, instead of as an attachment."""
 
 
-Attachment = Union[InlineAttachment, FileAttachment]
+class _UrlAttachmentBase(TypedDict):
+    path: str
+
+
+class UrlAttachment(_UrlAttachmentBase, total=False):
+    """A file that Postilon downloads from its public URL, ``path``, when it accepts the email."""
+
+    filename: str
+    """By default the last part of the URL."""
+    content_type: str
+    """By default the type the server gives the file."""
+    content_id: str
+    """Shows an image inside the HTML, as ``cid:<content_id>``, instead of as an attachment."""
+
+
+Attachment = Union[InlineAttachment, FileAttachment, UrlAttachment]
 
 _SendEmailRequired = TypedDict("_SendEmailRequired", {"from": str, "to": Union[str, List[str]]})
 
@@ -65,10 +87,43 @@ class _TemplateRefRequired(TypedDict):
     """The template's ID or its alias."""
 
 
+class _EmailThrottleRequired(TypedDict):
+    key: str
+    """A name for this kind of email, such as ``low-stock``: at most 100 characters."""
+    window: str
+    """A whole number and a unit, such as ``10 minutes``, ``1 day`` or ``2 weeks``: 1 minute to 30 days."""
+
+
+class EmailThrottle(_EmailThrottleRequired, total=False):
+    """At most ``limit`` emails with the same ``key`` reach one person within ``window``; others fail
+    and cost nothing."""
+
+    limit: int
+    """1 to 100. Default 1."""
+
+
+class EmailDigest(TypedDict):
+    """One email for all those with the same ``key`` to one person: the first waits for ``window``, and
+    the others only add their variables to it. The content has ``{{digest.count}}`` and
+    ``{{#each digest.items}}``."""
+
+    key: str
+    """A name for this kind of email, such as ``comments``: at most 100 characters."""
+    window: str
+    """A whole number and a unit, such as ``30 minutes`` or ``1 day``: 1 minute to 30 days, from the first email."""
+
+
+class SentEmailDigest(EmailDigest):
+    """The digest of an email read from the API."""
+
+    count: int
+    """How many requests the email stands for."""
+
+
 class TemplateRef(_TemplateRefRequired, total=False):
     """A template to send with, as Resend's ``template``: a Postilon template ID or alias and its variables."""
 
-    variables: Mapping[str, Union[str, float]]
+    variables: Mapping[str, Any]
 
 
 class SendEmailParams(_SendEmailRequired, total=False):
@@ -84,18 +139,35 @@ class SendEmailParams(_SendEmailRequired, total=False):
     """One address or a list of up to 10."""
     template_id: str
     """Renders the template's published version: its ID or its alias."""
-    variables: Mapping[str, Union[str, float]]
-    """Values for ``{{ variable }}`` placeholders, as strings or numbers."""
+    variables: Mapping[str, Any]
+    """Values for ``{{ variable }}`` placeholders and ``{{#if}}`` and ``{{#each}}`` blocks: text, numbers, booleans, lists and dicts."""
     template: TemplateRef
     """Resend's form of ``template_id`` and ``variables``; give one form or the other."""
     attachments: List[Attachment]
     headers: Dict[str, str]
     tags: List[Tag]
     scheduled_at: str
+    expires_at: str
+    """When the email is no longer of use, such as ``in 10 minutes`` for a sign-in code: one not sent by
+    then fails, and its credits are returned. Read as ``scheduled_at``, and after it."""
     stream: str
     """The sending stream. Left out: the API key's stream, else ``transactional``."""
     store_content: bool
     """``False`` deletes the content right after sending instead of after 30 days."""
+    language: str
+    """Chooses the template's translation, such as ``id`` or ``pt-BR``. Without one in the language,
+    ``pt-BR`` takes ``pt``, and then the template's main content. Needs a template."""
+    topic_id: str
+    """Send only to people who receive this topic; the email fails for anyone who opted out of it."""
+    throttle: EmailThrottle
+    """Sends the person only so many of these emails in a time window. The email then has one recipient."""
+    digest: EmailDigest
+    """Collects emails of this kind to the person into one; a later one returns the ``id`` of the email
+    it joined. The email then has one recipient, no attachments and no ``scheduled_at``. Not in a batch."""
+    open_tracking: bool
+    """Whether opens are tracked, whatever the domain's setting. Left out: the domain's setting."""
+    click_tracking: bool
+    """As ``open_tracking``, for clicks."""
 
 
 SendEmailResponse = TypedDict(
@@ -115,7 +187,9 @@ SendEmailResponse = TypedDict(
 
 class BatchRecipient(TypedDict, total=False):
     to: str
-    variables: Mapping[str, Union[str, float]]
+    variables: Mapping[str, Any]
+    language: str
+    """Chooses the template's translation for this email, as in ``SendEmailParams``."""
     scheduled_at: str
     """When to send this email: RFC 3339 or a phrase such as ``in 1 hour`` or ``tomorrow at 9am``."""
 
@@ -135,12 +209,35 @@ class SendBatchParams(_SendBatchRequired, total=False):
     template: TemplateRef
     """Resend's form of ``template_id``: only its ``id``, as the variables go on each recipient."""
     stream: str
+    expires_at: str
+    """When these emails are no longer of use, as in ``SendEmailParams``."""
+    topic_id: str
+    """Send only to people who receive this topic; an email to anyone who opted out of it fails."""
+    throttle: EmailThrottle
+    """Sends each person only so many of these emails in a time window."""
+    open_tracking: bool
+    """Whether opens are tracked, whatever the domain's setting. Left out: the domain's setting."""
+    click_tracking: bool
+    """As ``open_tracking``, for clicks."""
 
 
-class SendBatchResponse(TypedDict):
+class BatchError(TypedDict):
+    """An email a permissive batch left out. ``index`` is its place in the request, from 0."""
+
+    index: int
+    code: str
+    message: str
+
+
+class _SendBatchResponseRequired(TypedDict):
     object: Literal["batch_result"]
     count: int
     data: List[Dict[str, str]]
+
+
+class SendBatchResponse(_SendBatchResponseRequired, total=False):
+    errors: List[BatchError]
+    """Only with ``batch_validation="permissive"``."""
 
 
 class EmailEvent(TypedDict, total=False):
@@ -150,6 +247,18 @@ class EmailEvent(TypedDict, total=False):
     recipient: str
     metadata: Dict[str, str]
     occurred_at: str
+
+
+class EmailAttachment(TypedDict, total=False):
+    """``content`` is there until the email's content is deleted; never for an email with more than
+    10 MB of attachments, which are deleted once it is sent."""
+
+    file_id: str
+    filename: str
+    content_type: str
+    content: str
+    content_id: str
+    size_bytes: int
 
 
 Email = TypedDict(
@@ -165,20 +274,27 @@ Email = TypedDict(
         "subject": str,
         "html": str,
         "text": str,
-        "attachments": List[Attachment],
-        "variables": Dict[str, str],
+        "attachments": List[EmailAttachment],
+        "variables": Dict[str, Any],
         "headers": Dict[str, str],
         "template_id": str,
         "tags": List[Tag],
         "status": EmailStatus,
         "environment": Literal["live", "test"],
-        "transport": Literal["rest_api", "rest_api_batch", "smtp_relay"],
+        "transport": Literal["rest_api", "rest_api_batch", "smtp_relay", "broadcast", "broadcast_test", "inbox", "forward"],
         "source": Literal["api", "smtp"],
         "stream": str,
         "credits_used": int,
         "dkim_signed": bool,
+        "language": str,
+        "topic_id": str,
+        "throttle": EmailThrottle,
+        "digest": SentEmailDigest,
+        "open_tracking": bool,
+        "click_tracking": bool,
         "events": List[EmailEvent],
         "scheduled_at": str,
+        "expires_at": str,
         "sent_at": str,
         "delivered_at": str,
         "created_at": str,
@@ -215,6 +331,8 @@ class Domain(TypedDict, total=False):
     dns_records: List[DnsRecord]
     open_tracking_enabled: bool
     click_tracking_enabled: bool
+    tls: Literal["opportunistic", "enforced"]
+    """``enforced``: email is not delivered to servers without TLS."""
     inbound_domain: str
     """The domain (or its subdomain) that receives email; empty while inbound is off."""
     inbound_record: DnsRecord
@@ -231,13 +349,32 @@ class CreateDomainParams(_CreateDomainRequired, total=False):
     custom_return_path: str
     """The return path's subdomain, as in Resend (``send`` makes it ``send.<domain>``); ``bounces``
     when left out. It cannot be changed once the domain is added."""
+    tls: Literal["opportunistic", "enforced"]
+    """``enforced``: email is not delivered to servers without TLS. ``opportunistic`` when left out."""
 
 
 class UpdateDomainParams(TypedDict, total=False):
     open_tracking_enabled: bool
     click_tracking_enabled: bool
+    tls: Literal["opportunistic", "enforced"]
+    """``enforced``: email is not delivered to servers without TLS."""
     inbound_domain: str
     """Receive email on this domain or a subdomain of it; ``""`` turns inbound off."""
+
+
+class DomainConnectURL(TypedDict):
+    purpose: Literal["mail"]
+    url: str
+
+
+class DomainConnectLink(TypedDict, total=False):
+    object: Literal["connect_link"]
+    supported: bool
+    """Whether the domain's DNS provider can add the records for you; only Cloudflare for now."""
+    dns_provider: str
+    """Only when supported: ``cloudflare``."""
+    links: List[DomainConnectURL]
+    """Only when supported; empty when DNS has every record."""
 
 
 class DomainVerification(TypedDict):
@@ -264,6 +401,39 @@ class TrackingDomain(TypedDict, total=False):
 # Templates
 
 
+_CheckEmailFrom = TypedDict("_CheckEmailFrom", {"from": str}, total=False)
+
+
+class CheckEmailParams(_CheckEmailFrom, total=False):
+    """An email or template to check; placeholders may stay in. With ``from`` the sender is checked too."""
+
+    subject: str
+    html: str
+    text: str
+
+
+class EmailIssue(TypedDict):
+    code: str
+    """Such as ``broken_link`` or ``missing_text``; new ones may be added."""
+    severity: Literal["error", "warning"]
+    message: str
+
+
+class CheckedLink(TypedDict):
+    url: str
+    type: Literal["link", "image"]
+    status: Literal["ok", "broken", "unreachable", "unverified", "skipped"]
+    status_code: int
+    """The HTTP status; 0 without an answer."""
+
+
+class EmailCheck(TypedDict):
+    passed: bool
+    """No issue is an ``error``."""
+    issues: List[EmailIssue]
+    links: List[CheckedLink]
+
+
 class TemplateVariable(TypedDict):
     """A variable a template declares. A send that leaves it out, or sends it empty, gets
     ``fallback_value``; one without a fallback must be given (``422 missing_template_variable``),
@@ -271,7 +441,7 @@ class TemplateVariable(TypedDict):
 
     key: str
     """Letters, digits and underscores, as in ``{{ order_id }}``."""
-    type: Literal["string", "number"]
+    type: Literal["string", "number", "list"]
     fallback_value: Optional[Union[str, float]]
     """Of the variable's type, or ``None`` for none."""
 
@@ -283,8 +453,40 @@ class _TemplateVariableKey(TypedDict):
 class TemplateVariableParams(_TemplateVariableKey, total=False):
     """``type`` defaults to ``string`` and ``fallback_value`` to none."""
 
-    type: Literal["string", "number"]
+    type: Literal["string", "number", "list"]
     fallback_value: Optional[Union[str, float]]
+
+
+class _TranslationLanguage(TypedDict):
+    language: str
+
+
+class TemplateTranslation(_TranslationLanguage, total=False):
+    """A template's content in another language, such as ``id`` or ``pt-BR``; each language once.
+    Without a subject it takes the main one, and without HTML and text the main body."""
+
+    subject_template: str
+    html_template: str
+    text_template: str
+    design: Optional[Dict[str, Any]]
+
+
+class TemplateVersion(TypedDict, total=False):
+    """A version a template was published in; the highest is the one emails use. ``list_versions``
+    leaves out ``html_template``, ``text_template``, ``variables``, ``design``, ``translations`` and
+    ``layout_id``."""
+
+    template_id: str
+    version: int
+    """Counts from 1."""
+    subject_template: str
+    published_at: str
+    html_template: str
+    text_template: str
+    variables: List[TemplateVariable]
+    design: Optional[Dict[str, Any]]
+    translations: List[TemplateTranslation]
+    layout_id: Optional[str]
 
 
 class Template(TypedDict, total=False):
@@ -293,15 +495,23 @@ class Template(TypedDict, total=False):
 
     id: str
     workspace_id: str
+    type: Literal["template", "layout"]
+    """A ``layout`` holds what templates share, such as a header and footer, around ``{{ @content }}``."""
     name: str
     alias: Optional[str]
     """Usable wherever the template's ID is; ``None`` for none."""
+    folder: Optional[str]
+    """The folder it is kept in, by name; ``None`` for none."""
     subject_template: str
     html_template: str
     text_template: str
     variables: List[TemplateVariable]
     design: Optional[Dict[str, Any]]
     """The dashboard's visual editor's blocks and theme; ``None`` for a template written as HTML."""
+    translations: List[TemplateTranslation]
+    """The content in other languages; an email's ``language`` chooses one."""
+    layout_id: Optional[str]
+    """The layout the content is sent in; ``None`` for none."""
     status: Literal["draft", "published"]
     """``draft`` until first published, then ``published``."""
     published_at: Optional[str]
@@ -319,6 +529,8 @@ class CreateTemplateParams(_CreateTemplateRequired, total=False):
     alias: str
     """Unique in the workspace (``409 template_alias_taken``): 1 to 64 lowercase letters, digits,
     hyphens and underscores, such as ``reset-password``."""
+    folder: str
+    """The folder to keep it in, by name: one line of at most 60 characters."""
     subject_template: str
     html_template: str
     text_template: str
@@ -326,6 +538,13 @@ class CreateTemplateParams(_CreateTemplateRequired, total=False):
     """At most 50, each key once. A plain name is a ``string`` variable without a fallback."""
     design: Optional[Dict[str, Any]]
     """The dashboard's visual editor's blocks and theme, as ``Template["design"]`` returns them."""
+    translations: List[TemplateTranslation]
+    """The content in other languages, at most 50."""
+    type: Literal["template", "layout"]
+    """``layout`` makes a layout: its HTML and text each need ``{{ @content }}`` once, where the content of
+    the templates that use it goes. It cannot change later."""
+    layout_id: Optional[str]
+    """The layout to send the content in, by its ID or alias."""
 
 
 class UpdateTemplateParams(TypedDict, total=False):
@@ -335,12 +554,18 @@ class UpdateTemplateParams(TypedDict, total=False):
     name: str
     alias: Optional[str]
     """Replaces the alias; ``None`` or ``""`` removes it."""
+    folder: Optional[str]
+    """Moves it to this folder; ``None`` or ``""`` takes it out."""
     subject_template: str
     html_template: str
     text_template: str
     variables: List[Union[str, TemplateVariableParams]]
     design: Optional[Dict[str, Any]]
     """A new ``html_template`` without ``design``, or ``design`` ``None``, makes it an HTML template."""
+    translations: List[TemplateTranslation]
+    """Replaces the whole list (``[]`` clears it)."""
+    layout_id: Optional[str]
+    """Replaces the layout; ``None`` or ``""`` removes it."""
 
 
 class UpdateEmailParams(TypedDict):
@@ -469,24 +694,92 @@ InboundEmail = TypedDict(
         "spam": bool,
         "credits_used": int,
         "content_purged_at": str,
+        "forwards": List["InboundForward"],
         "created_at": str,
     },
     total=False,
 )
-"""One inbound email per recipient; ``headers`` only from ``inbound.get``, and the content is
-deleted 30 days after it arrived (``content_purged_at``)."""
+"""One inbound email per recipient; ``headers`` and ``forwards`` only from ``inbound.get``, and the
+content is deleted 30 days after it arrived (``content_purged_at``)."""
+
+
+class InboundForward(TypedDict, total=False):
+    """One time a received email was forwarded, or could not be."""
+
+    to: List[str]
+    automatic: bool
+    """Whether a forwarding rule did it."""
+    email_id: str
+    """The forwarded email; empty when it could not be sent."""
+    status: str
+    """The forwarded email's status, or ``not_sent``."""
+    error: str
+    """Why it could not be sent."""
+    created_at: str
+
+
+ForwardInboundParams = TypedDict("ForwardInboundParams", {"to": Union[str, List[str]], "from": str}, total=False)
+"""``to``: one address or up to 50. ``from``: an address on a verified domain; by default the address
+that received the email, under its sender's name."""
+
+
+class ForwardingRule(TypedDict, total=False):
+    """Sends the emails received at an address, or at a whole inbound domain, on to other addresses.
+
+    A rule with conditions takes only emails that meet both; one without takes those that no other
+    rule of the recipient took."""
+
+    id: str
+    workspace_id: str
+    domain_id: str
+    recipient: str
+    """An address, or ``*@reply.acme.com`` for every address there without a rule of its own."""
+    from_contains: str
+    """The sender's name or address must contain this, in any case; empty for any sender."""
+    subject_contains: str
+    """The subject must contain this, in any case; empty for any subject."""
+    forward_to: List[str]
+    enabled: bool
+    receiving: bool
+    """False when the recipient is no longer on an inbound domain."""
+    created_at: str
+    updated_at: str
+
+
+class UpdateForwardingRuleParams(TypedDict, total=False):
+    from_contains: str
+    """Only emails whose sender's name or address contains this, in any case, such as ``@stripe.com``. Up to 200 characters."""
+    subject_contains: str
+    """Only emails whose subject contains this, in any case. Up to 200 characters."""
+    forward_to: Union[str, List[str]]
+    """One address or up to 5; each gets its own copy."""
+    enabled: bool
+
+
+class CreateForwardingRuleParams(UpdateForwardingRuleParams, total=False):
+    recipient: str
+    """Required: an address on one of your inbound domains, or ``*@reply.acme.com`` for every address there."""
 
 # Webhooks
 
 WebhookEventType = Literal[
     "email.sent",
     "email.delivered",
+    "email.delivery_delayed",
     "email.bounced",
     "email.complained",
     "email.opened",
     "email.clicked",
     "email.failed",
     "email.received",
+    "contact.created",
+    "contact.updated",
+    "contact.deleted",
+    "domain.created",
+    "domain.updated",
+    "domain.deleted",
+    "suppression.added",
+    "suppression.removed",
     "inbox.created",
     "inbox.updated",
     "inbox.deleted",
@@ -496,6 +789,12 @@ WebhookEventType = Literal[
     "inbox.thread.folder.updated",
     "inbox.thread.read.updated",
     "inbox.thread.labels.updated",
+    "inbox.thread.assigned",
+    "inbox.thread.unassigned",
+    "inbox.draft.created",
+    "inbox.draft.updated",
+    "inbox.draft.deleted",
+    "inbox.draft.sent",
 ]
 SubscribedEvent = Union[WebhookEventType, Literal["*"]]
 """An event type, or ``"*"`` for every type, including those added later."""
@@ -510,6 +809,8 @@ class Webhook(TypedDict, total=False):
     """``whsec_…``: the key for ``verify_signature``."""
     subscribed_events: List[SubscribedEvent]
     is_active: bool
+    batch: bool
+    """Events are collected for a few seconds and sent as a list of up to 100 in one request."""
     failing_since: str
     """When the endpoint's current run of failed deliveries began; absent after a ``2xx``.
     Postilon turns it off after three days."""
@@ -527,6 +828,8 @@ class CreateWebhookParams(_CreateWebhookRequired, total=False):
     description: str
     subscribed_events: List[SubscribedEvent]
     """Leave out to receive every type there is now; ``["*"]`` also gets those added later."""
+    batch: bool
+    """``True`` collects events for up to 5 seconds and posts a list of up to 100 events in one request."""
 
 
 class UpdateWebhookParams(TypedDict, total=False):
@@ -534,6 +837,7 @@ class UpdateWebhookParams(TypedDict, total=False):
     description: str
     subscribed_events: List[SubscribedEvent]
     is_active: bool
+    batch: bool
 
 
 class WebhookDelivery(TypedDict, total=False):
@@ -543,7 +847,7 @@ class WebhookDelivery(TypedDict, total=False):
     url: str
     event_type: str
     payload: str
-    """The JSON body that was sent, as a string."""
+    """The event's JSON, as a string. An endpoint with ``batch`` got it in a list with others."""
     signature: str
     response_status: int
     attempt_count: int
@@ -554,10 +858,11 @@ class WebhookDelivery(TypedDict, total=False):
 
 
 class WebhookEvent(TypedDict):
-    """The JSON body Postilon posts to a webhook endpoint. ``data`` depends on ``type``: an email
+    """The JSON body Postilon posts to a webhook endpoint; one with ``batch`` gets a list of them. ``data`` depends on ``type``: an email
     event carries ``email_id``, ``recipient``, ``status`` and ``stream``; ``email.received`` carries the
-    received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …); an
-    ``inbox.*`` event carries an ``InboxEventData``."""
+    received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …);
+    ``contact.*``, ``domain.*`` and ``suppression.*`` carry the ``Contact``, ``Domain`` or ``Suppression``
+    (as it was, for a deletion); an ``inbox.*`` event carries an ``InboxEventData``."""
 
     id: str
     type: str
@@ -602,6 +907,11 @@ InboxEventData = TypedDict(
         "read": bool,
         "added": List["InboxLabel"],
         "removed": List["InboxLabel"],
+        "assignee_email": str,
+        "previous_assignee_email": Optional[str],
+        "assigned_by_email": Optional[str],
+        "draft_id": str,
+        "draft": "InboxDraft",
     },
     total=False,
 )
@@ -611,7 +921,10 @@ InboxEventData = TypedDict(
 after the change), and then: ``inbox.thread.created``, ``inbox.email.received`` and ``inbox.email.sent``
 ``email_id`` and ``email``; ``inbox.thread.folder.updated`` the folders ``from`` and ``to``;
 ``inbox.thread.read.updated`` ``read``; ``inbox.thread.labels.updated`` the labels ``added`` and
-``removed``."""
+``removed``; ``inbox.thread.assigned`` ``assignee_email``, ``previous_assignee_email`` and
+``assigned_by_email`` (``None`` for an API key); ``inbox.thread.unassigned``
+``previous_assignee_email``. Draft events have ``draft_id`` and, but for ``inbox.draft.deleted``,
+``draft`` without its ``html`` and ``text``; ``inbox.draft.sent`` adds ``email_id``."""
 
 
 # Analytics
@@ -624,6 +937,8 @@ class AnalyticsCounts(TypedDict):
     sent: int
     delivered: int
     opened: int
+    machine_opened: int
+    """Of ``opened``, those only loaded by the email app itself."""
     clicked: int
     bounced: int
     complained: int
@@ -645,6 +960,57 @@ class DomainAnalytics(TypedDict):
     """``delivered``, ``bounced``, ``opened`` and ``complained`` in percent of ``emails``."""
 
 
+class ProviderAnalytics(TypedDict):
+    provider: Literal["gmail", "outlook", "yahoo", "icloud", "other"]
+    """Company domains at Google Workspace count as ``gmail``, those at Microsoft 365 as ``outlook``."""
+    recipients: int
+    """Cc and Bcc included; emails that were not sent do not count."""
+    delivered: int
+    bounced: int
+    opened: int
+    complained: int
+    rates: Dict[str, float]
+    """``delivered``, ``bounced``, ``opened`` and ``complained`` in percent of ``recipients``."""
+
+
+class TagAnalytics(TypedDict):
+    """An email counts under each of its tags; the tags Postilon gives broadcasts and automations
+    are left out."""
+
+    name: str
+    value: str
+    emails: int
+    delivered: int
+    bounced: int
+    opened: int
+    clicked: int
+    complained: int
+    rates: Dict[str, float]
+    """``delivered``, ``bounced``, ``opened``, ``clicked`` and ``complained`` in percent of ``emails``."""
+
+
+class TemplateAnalytics(TypedDict):
+    template_id: str
+    name: str
+    """Empty when the template was deleted."""
+    emails: int
+    delivered: int
+    bounced: int
+    opened: int
+    clicked: int
+    complained: int
+    rates: Dict[str, float]
+    """``delivered``, ``bounced``, ``opened``, ``clicked`` and ``complained`` in percent of ``emails``."""
+
+
+class LinkAnalytics(TypedDict):
+    url: str
+    """Without its query and fragment; links to unsubscribe are left out."""
+    clicks: int
+    emails: int
+    """How many emails it was clicked in."""
+
+
 class BounceCounts(TypedDict):
     permanent: int
     transient: int
@@ -662,6 +1028,10 @@ Analytics = TypedDict(
         "totals": AnalyticsCounts,
         "rates": Dict[str, float],
         "domains": List[DomainAnalytics],
+        "providers": List[ProviderAnalytics],
+        "tags": List[TagAnalytics],
+        "templates": List[TemplateAnalytics],
+        "links": List[LinkAnalytics],
         "bounces": BounceCounts,
     },
 )
@@ -685,13 +1055,42 @@ class WorkspaceUsage(TypedDict):
 # API keys
 
 
+ApiKeyAccess = Literal["read", "write"]
+"""``write`` includes ``read``."""
+
+
+class ApiKeyPermissions(TypedDict, total=False):
+    """What a key with the scope ``custom`` may do; a part that is left out is closed to it."""
+
+    emails: ApiKeyAccess
+    """Emails and uploaded files. Sending, also through the SMTP relay, needs ``write``."""
+    templates: ApiKeyAccess
+    domains: ApiKeyAccess
+    audience: ApiKeyAccess
+    """Contacts, contact properties, segments, topics and signup forms."""
+    broadcasts: ApiKeyAccess
+    automations: ApiKeyAccess
+    """Automations and custom events."""
+    inboxes: ApiKeyAccess
+    """Inboxes, received emails and forwarding rules."""
+    webhooks: ApiKeyAccess
+    """``read`` shows the endpoints' signing secrets."""
+    suppressions: ApiKeyAccess
+    streams: ApiKeyAccess
+    analytics: ApiKeyAccess
+    logs: ApiKeyAccess
+    """API and SMTP logs, which hold the content of requests to every part of the API."""
+
+
 class ApiKey(TypedDict, total=False):
     id: str
     workspace_id: str
     name: str
     key_prefix: str
     """The key's first characters, to tell it apart; the secret is shown only when it is created."""
-    scope: Literal["full_access", "sending_access"]
+    scope: Literal["full_access", "sending_access", "custom"]
+    permissions: ApiKeyPermissions
+    """Set when ``scope`` is ``custom``."""
     environment: Literal["live", "test"]
     domain_id: str
     """Set: the key sends only from this domain."""
@@ -699,8 +1098,10 @@ class ApiKey(TypedDict, total=False):
     """Set: the key sends only in this stream."""
     last_used_at: str
     expires_at: str
+    paused_at: str
+    """Set while the key is refused until it is resumed."""
     revoked_at: str
-    status: Literal["active", "revoked", "expired"]
+    status: Literal["active", "paused", "revoked", "expired"]
     created_at: str
 
 
@@ -709,8 +1110,10 @@ class _CreateApiKeyRequired(TypedDict):
 
 
 class CreateApiKeyParams(_CreateApiKeyRequired, total=False):
-    scope: Literal["full_access", "sending_access"]
-    """Defaults to ``full_access``; ``sending_access`` can only call ``/v1/emails``."""
+    scope: Literal["full_access", "sending_access", "custom"]
+    """Defaults to ``full_access``; ``sending_access`` can only call ``/v1/emails``, ``custom`` only what ``permissions`` allow."""
+    permissions: ApiKeyPermissions
+    """Required when ``scope`` is ``custom``, and only then."""
     environment: Literal["live", "test"]
     """Defaults to ``live``."""
     expires_in_days: int
@@ -793,6 +1196,17 @@ class TopicChoice(TypedDict):
     subscription: Subscription
 
 
+class Consent(TypedDict, total=False):
+    """What you know about how a contact agreed to your email. Give ``place``, ``text`` or both."""
+
+    place: str
+    """Where the person agreed, such as ``Checkout page``: at most 200 characters."""
+    text: str
+    """The words they agreed to: at most 2,000 characters."""
+    given_at: str
+    """When, as an RFC 3339 time, if not now."""
+
+
 class UpdateContactParams(TypedDict, total=False):
     """Only the fields named change. ``properties`` are merged; a ``None`` value removes one."""
 
@@ -803,6 +1217,8 @@ class UpdateContactParams(TypedDict, total=False):
     segments: List[SegmentRef]
     """Segments to add the contact to."""
     topics: List[TopicChoice]
+    consent: Consent
+    """How the person agreed, kept in the contact's consent records (``contacts.list_consents``)."""
 
 
 class CreateContactParams(UpdateContactParams):
@@ -817,6 +1233,25 @@ class ContactTopic(TypedDict):
     name: str
     description: str
     subscription: Subscription
+
+
+class ContactConsent(TypedDict, total=False):
+    """One change of a contact's subscriptions: how it came to get your marketing email, or stopped."""
+
+    subscription: Subscription
+    topic_id: Optional[str]
+    """The topic; ``None`` for marketing email as a whole (the contact's ``unsubscribed``)."""
+    topic_name: Optional[str]
+    """The topic's name at the time."""
+    source: Literal[
+        "api", "dashboard", "import", "form", "form_confirmed", "automation", "preference_page", "unsubscribe_page", "one_click"
+    ]
+    """``form_confirmed`` is a signup confirmed by email, ``one_click`` the unsubscribe button of the person's mail app."""
+    source_id: str
+    """The ID of the API key, user, import, form, automation or email."""
+    consent: Consent
+    """As given with the request; absent without one."""
+    created_at: str
 
 
 class SegmentMembership(TypedDict):
@@ -875,12 +1310,27 @@ class Segment(TypedDict, total=False):
     """``seg_…``"""
     name: str
     contact_count: int
+    conditions: Optional[Dict[str, Any]]
+    """The conditions of a dynamic segment; ``None`` for one filled by hand."""
     created_at: str
 
 
-class SegmentParams(TypedDict):
+class UpdateSegmentParams(TypedDict, total=False):
     name: str
     """1 to 100 characters."""
+    conditions: Dict[str, Any]
+    """Who is in a dynamic segment: ``{"type": "rule", "field": "contact.properties.plan", "operator": "eq",
+    "value": "pro"}``, or ``{"type": "and" | "or", "rules": [...]}``. A segment filled by hand takes none."""
+
+
+class _SegmentRequired(TypedDict):
+    name: str
+    """1 to 100 characters."""
+
+
+class SegmentParams(_SegmentRequired, total=False):
+    conditions: Dict[str, Any]
+    """Makes the segment dynamic, as in ``UpdateSegmentParams``: it holds the contacts that meet them."""
 
 
 class Topic(TypedDict, total=False):
@@ -913,6 +1363,84 @@ class CreateTopicParams(_CreateTopicRequired, total=False):
     description: str
     visibility: Literal["public", "private"]
     """Defaults to ``private``."""
+
+
+class _FormFieldRequired(TypedDict):
+    key: str
+    """``email`` (every form has it), ``first_name``, ``last_name`` or a contact property's key."""
+
+
+class FormField(_FormFieldRequired, total=False):
+    label: str
+    type: Literal["string", "number", "boolean"]
+    """Set by the API."""
+    required: bool
+
+
+_FormConfirmationFrom = TypedDict("_FormConfirmationFrom", {"from": str}, total=False)
+
+
+class FormConfirmation(_FormConfirmationFrom, total=False):
+    """The email that asks someone to confirm their signup, and what the form says meanwhile. ``from``
+    is an address on a verified domain."""
+
+    subject: str
+    text: str
+    button_label: str
+    pending_message: str
+
+
+class UpdateFormParams(TypedDict, total=False):
+    name: str
+    status: Literal["active", "paused"]
+    title: str
+    description: str
+    fields: List[FormField]
+    """Replaces every field; the email address is added when it is left out."""
+    button_label: str
+    success_message: str
+    redirect_url: str
+    segment_ids: List[str]
+    """Segments filled by hand."""
+    topic_ids: List[str]
+    double_opt_in: bool
+    """Defaults to ``True``, which needs ``confirmation["from"]`` while the form is active."""
+    confirmation: FormConfirmation
+
+
+class _CreateFormRequired(TypedDict):
+    name: str
+
+
+class CreateFormParams(_CreateFormRequired, UpdateFormParams, total=False):
+    pass
+
+
+class Form(TypedDict, total=False):
+    """A public page, and an address for your own HTML form, that adds people to the Audience."""
+
+    id: str
+    """``frm_…``"""
+    name: str
+    status: Literal["active", "paused"]
+    title: str
+    description: str
+    fields: List[FormField]
+    button_label: str
+    success_message: str
+    redirect_url: str
+    segment_ids: List[str]
+    topic_ids: List[str]
+    double_opt_in: bool
+    confirmation: FormConfirmation
+    url: str
+    """The form's page, which also takes its signups."""
+    signups: int
+    """People who signed up; with double opt-in, those who confirmed."""
+    pending: int
+    """Signups that wait for their confirmation; deleted after 7 days."""
+    created_at: str
+    updated_at: str
 
 
 class MarketingUsage(TypedDict, total=False):
@@ -951,12 +1479,42 @@ class BroadcastStats(TypedDict):
     recipients: int
     delivered: int
     opened: int
+    machine_opened: int
+    """Of ``opened``, those only loaded by the email app itself."""
     clicked: int
     bounced: int
     complained: int
     unsubscribed: int
     failed: int
     canceled: int
+
+
+class BroadcastABTestParams(TypedDict, total=False):
+    """Version B of a broadcast, and how it is tested: a sample of the segment gets version A (the
+    broadcast's own subject and preview text) or B, half each, and the better one goes to the rest."""
+
+    subject: str
+    """Left out or empty, the same as version A's; ``preview_text`` too."""
+    preview_text: str
+    sample_percent: int
+    """10 to 100, 20 by default. With 100, the whole segment gets A or B."""
+    metric: Literal["opened", "clicked"]
+    """What the better version has more of; ``opened`` by default."""
+    wait_hours: int
+    """From the test to choosing the winner, 1 to 72; 4 by default."""
+
+
+class BroadcastABTestStats(TypedDict):
+    a: BroadcastStats
+    b: BroadcastStats
+
+
+class BroadcastABTest(BroadcastABTestParams, total=False):
+    winner_at: Optional[str]
+    """When the winner is chosen; ``None`` until the test is sent."""
+    winner: Literal["", "a", "b"]
+    stats: BroadcastABTestStats
+    """The test's own emails; ``broadcasts.get`` only."""
 
 
 Broadcast = TypedDict(
@@ -975,6 +1533,7 @@ Broadcast = TypedDict(
         "design": Optional[Dict[str, Any]],
         "status": BroadcastStatus,
         "status_reason": str,
+        "ab_test": Optional[BroadcastABTest],
         "scheduled_at": Optional[str],
         "sent_at": Optional[str],
         "recipients": int,
@@ -986,7 +1545,8 @@ Broadcast = TypedDict(
 )
 """A marketing email to a segment. Lists leave out the content. ``status_reason`` says why a
 scheduled broadcast went back to draft unsent (``card_required``, ``contacts_over_limit`` or
-``marketing_limit_reached``), and is empty otherwise; ``stats`` is set once it was sent."""
+``marketing_limit_reached``), or why a sent A/B test's winner did not go to the rest of the segment,
+and is empty otherwise; ``stats`` is set once it was sent."""
 
 UpdateBroadcastParams = TypedDict(
     "UpdateBroadcastParams",
@@ -1001,10 +1561,12 @@ UpdateBroadcastParams = TypedDict(
         "html": str,
         "text": str,
         "design": Optional[Dict[str, Any]],
+        "ab_test": Optional[BroadcastABTestParams],
     },
     total=False,
 )
-"""Fields left out keep their value. ``design`` belongs to the dashboard's visual editor."""
+"""Fields left out keep their value. ``design`` belongs to the dashboard's visual editor;
+``ab_test`` replaces the whole A/B test, and ``None`` removes it."""
 
 
 class CreateBroadcastParams(UpdateBroadcastParams, total=False):
@@ -1079,6 +1641,17 @@ class AutomationStepBranches(TypedDict):
     condition_not_met: List[AutomationStep]
 
 
+class _AutomationExitEventRequired(TypedDict):
+    event_name: str
+
+
+class AutomationExitEvent(_AutomationExitEventRequired, total=False):
+    """An event that ends the contact's runs early, as ``exited``."""
+
+    filter_rule: Dict[str, Any]
+    """Which events count, read as a ``wait_for_event`` step's ``filter_rule``."""
+
+
 class AutomationStats(TypedDict):
     runs: int
     running: int
@@ -1087,6 +1660,7 @@ class AutomationStats(TypedDict):
     canceled: int
     skipped: int
     quota_exceeded: int
+    exited: int
     emails: int
 
 
@@ -1097,6 +1671,7 @@ class Automation(TypedDict, total=False):
     status: Literal["draft", "active", "paused"]
     trigger: AutomationTrigger
     steps: List[AutomationStep]
+    exit_events: List[AutomationExitEvent]
     activated_at: Optional[str]
     created_at: str
     updated_at: str
@@ -1110,6 +1685,8 @@ class UpdateAutomationParams(TypedDict, total=False):
     name: str
     trigger: AutomationTrigger
     steps: List[AutomationStep]
+    exit_events: List[AutomationExitEvent]
+    """At most 5; ``[]`` removes them."""
 
 
 class CreateAutomationParams(UpdateAutomationParams, total=False):
@@ -1117,7 +1694,7 @@ class CreateAutomationParams(UpdateAutomationParams, total=False):
     """``active`` activates it right away; the default is ``draft``."""
 
 
-RunStatus = Literal["running", "completed", "failed", "canceled", "skipped", "quota_exceeded"]
+RunStatus = Literal["running", "completed", "failed", "canceled", "skipped", "quota_exceeded", "exited"]
 
 
 class RunStep(TypedDict, total=False):
@@ -1165,8 +1742,10 @@ class AutomationRun(TypedDict, total=False):
     email: str
     status: RunStatus
     status_reason: str
-    """Such as ``contact_deleted``, ``skip_repeats``, ``marketing_limit_reached``, ``card_required`` or
-    ``internal_error``."""
+    """Such as ``contact_deleted``, ``skip_repeats``, ``exit_event``, ``marketing_limit_reached``,
+    ``card_required`` or ``internal_error``."""
+    exit_event: str
+    """The exit event that ended an ``exited`` run."""
     current_step: str
     payload: Dict[str, Any]
     steps: List[RunStep]
@@ -1304,6 +1883,7 @@ InboxThread = TypedDict(
         "folder": Folder,
         "labels": List[InboxLabel],
         "read": bool,
+        "assignee_email": Optional[str],
         "from": str,
         "to": List[str],
         "email_count": int,
@@ -1322,6 +1902,8 @@ come from its latest message."""
 class UpdateThreadParams(TypedDict, total=False):
     read: bool
     folder: Literal["inbox", "archive", "spam", "trash"]
+    assignee_email: Optional[str]
+    """The email address of an active member; ``None`` assigns the thread to nobody."""
 
 
 class InboxAttachment(TypedDict, total=False):
@@ -1349,6 +1931,7 @@ InboxMessage = TypedDict(
         "text": str,
         "attachments": List[InboxAttachment],
         "read": bool,
+        "forwarded_email_id": str,
         "status": str,
         "content_purged_at": str,
         "received_at": str,
@@ -1384,6 +1967,63 @@ class ReplyParams(TypedDict, total=False):
     reply_all: bool
     """Also copy the message's other recipients."""
     attachments: List[Attachment]
+
+
+class _ForwardRequired(TypedDict):
+    to: Union[str, List[str]]
+
+
+class ForwardParams(_ForwardRequired, total=False):
+    """``html`` or ``text`` is a note above the message. The subject defaults to ``Fwd:`` and the message's."""
+
+    cc: Union[str, List[str]]
+    bcc: Union[str, List[str]]
+    subject: str
+    html: str
+    text: str
+    attachments: List[Attachment]
+    """Files besides those of the message, which are always sent."""
+
+
+class InboxDraft(TypedDict, total=False):
+    """An email the inbox has not sent yet. Every member of the workspace sees it."""
+
+    object: Literal["inbox_draft"]
+    id: str
+    """``drf_…``"""
+    inbox_id: str
+    type: Literal["reply", "standalone"]
+    thread_id: Optional[str]
+    reply_to_email_id: Optional[str]
+    """The message of the thread a reply answers."""
+    reply_all: bool
+    to: List[str]
+    cc: List[str]
+    bcc: List[str]
+    subject: str
+    html: str
+    text: str
+    created_at: str
+    updated_at: str
+
+
+class UpdateDraftParams(TypedDict, total=False):
+    """Addresses are checked when the draft is sent. ``html`` or ``text`` replaces both."""
+
+    to: Union[str, List[str]]
+    cc: Union[str, List[str]]
+    bcc: Union[str, List[str]]
+    subject: str
+    html: str
+    text: str
+    reply_all: bool
+    """Only for a reply."""
+
+
+class CreateDraftParams(UpdateDraftParams, total=False):
+    thread_id: str
+    """With ``reply_to_email_id``: the thread and the message in it that the draft answers."""
+    reply_to_email_id: str
 
 
 InboxEmailResponse = TypedDict(

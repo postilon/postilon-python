@@ -90,8 +90,16 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.11.1")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.12.0")
         self.assertEqual(call["body"], params)
+
+    def test_batch_validation_and_idempotency_key(self) -> None:
+        emails = [{"from": "a@acme.com", "to": "b", "subject": "s", "text": "t"}]
+        self.client.emails.send_batch(emails, idempotency_key="batch-1", batch_validation="permissive")  # type: ignore[arg-type]
+        self.client.emails.send_batch(emails)  # type: ignore[arg-type]
+        first, second = (call["headers"] for call in self.api.calls)
+        self.assertEqual((first["x-batch-validation"], first["idempotency-key"]), ("permissive", "batch-1"))
+        self.assertNotIn("x-batch-validation", second)
 
     def test_no_idempotency_key_unless_given(self) -> None:
         self.client.emails.send({"from": "a@acme.com", "to": "b@example.com", "subject": "s", "text": "t"})
@@ -104,12 +112,22 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("content-type", call["headers"])
         self.assertEqual(call["query"], {"status": "bounced", "q": "jane", "source": "api", "stream": "receipts", "api_key_id": "key_1", "days": "7", "limit": "50", "offset": "100"})
 
+    def test_zone_file_as_text(self) -> None:
+        zone = "bounces.acme.com. 3600 IN CNAME feedback.postilon.com.\n"
+        self.api.respond = lambda call: (200, {"Content-Type": "text/plain"}, zone.encode("utf-8"))
+        self.assertEqual(self.client.domains.get_zone_file("dom_1"), zone)
+        [call] = self.api.calls
+        self.assertEqual((call["method"], call["raw_path"]), ("GET", "/v1/domains/dom_1/zone-file"))
+
     def test_export_csv_as_text(self) -> None:
         csv = "id,from,to,subject,status,stream,transport,dkim_signed,credits_used,created_at\nmsg_1,a@acme.com,b@example.com,Grüße,delivered,transactional,rest_api,true,1,2026-12-20T09:00:00Z\n"
         self.api.respond = lambda call: (200, {"Content-Type": "text/csv"}, csv.encode("utf-8"))
         self.assertEqual(self.client.emails.export_csv(), csv)
         [call] = self.api.calls
         self.assertEqual((call["method"], call["raw_path"], call["body"]), ("GET", "/v1/emails/export.csv", None))
+
+        self.client.emails.export_csv(status="bounced", tag="category:receipt", template_id="tmpl_1")
+        self.assertEqual(self.api.calls[1]["query"], {"status": "bounced", "tag": "category:receipt", "template_id": "tmpl_1"})
 
     def test_omits_unset_query_parameters(self) -> None:
         self.client.webhooks.list_deliveries(limit=10)
@@ -145,18 +163,23 @@ class ClientTest(unittest.TestCase):
             (lambda: c.domains.verify("dom_1"), "POST", "/v1/domains/dom_1/verify", None),
             (lambda: c.domains.update("dom_1", {"inbound_domain": "reply.acme.com"}), "PATCH", "/v1/domains/dom_1", {"inbound_domain": "reply.acme.com"}),
             (lambda: c.domains.delete("dom_1"), "DELETE", "/v1/domains/dom_1", None),
+            (lambda: c.emails.check({"from": "a@acme.com", "subject": "Hi"}), "POST", "/v1/emails/check", {"from": "a@acme.com", "subject": "Hi"}),
             (lambda: c.templates.create({"name": "Welcome"}), "POST", "/v1/templates", {"name": "Welcome"}),
             (lambda: c.templates.create({"name": "Reset", "alias": "reset-password"}), "POST", "/v1/templates", {"name": "Reset", "alias": "reset-password"}),
             (lambda: c.templates.get("reset-password"), "GET", "/v1/templates/reset-password", None),
             (lambda: c.templates.update("reset-password", {"alias": None}), "PATCH", "/v1/templates/reset-password", {"alias": None}),
             (lambda: c.templates.create({"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}), "POST", "/v1/templates", {"name": "Welcome", "html_template": "<p/>", "design": {"version": 1, "blocks": []}}),
             (lambda: c.templates.update("tmpl_1", {"design": None}), "PATCH", "/v1/templates/tmpl_1", {"design": None}),
+            (lambda: c.templates.update("tmpl_1", {"translations": [{"language": "id", "subject_template": "Halo"}]}), "PATCH", "/v1/templates/tmpl_1", {"translations": [{"language": "id", "subject_template": "Halo"}]}),
             (lambda: c.templates.list(limit=5), "GET", "/v1/templates?limit=5", None),
             (lambda: c.templates.get("tmpl_1"), "GET", "/v1/templates/tmpl_1", None),
             (lambda: c.templates.update("tmpl_1", {"html_template": "<p/>"}), "PATCH", "/v1/templates/tmpl_1", {"html_template": "<p/>"}),
             (lambda: c.templates.update("tmpl_1", {"variables": ["name", {"key": "total", "type": "number", "fallback_value": 0}]}), "PATCH", "/v1/templates/tmpl_1", {"variables": ["name", {"key": "total", "type": "number", "fallback_value": 0}]}),
             (lambda: c.templates.publish("tmpl_1"), "POST", "/v1/templates/tmpl_1/publish", None),
             (lambda: c.templates.duplicate("tmpl_1"), "POST", "/v1/templates/tmpl_1/duplicate", None),
+            (lambda: c.templates.list_versions("tmpl_1", limit=5), "GET", "/v1/templates/tmpl_1/versions?limit=5", None),
+            (lambda: c.templates.get_version("tmpl_1", 2), "GET", "/v1/templates/tmpl_1/versions/2", None),
+            (lambda: c.templates.restore_version("tmpl_1", 2), "POST", "/v1/templates/tmpl_1/versions/2/restore", None),
             (lambda: c.templates.delete("tmpl_1"), "DELETE", "/v1/templates/tmpl_1", None),
             (lambda: c.files.upload({"filename": "a.pdf", "content": "JVBERi0="}), "POST", "/v1/files", {"filename": "a.pdf", "content": "JVBERi0="}),
             (lambda: c.files.list(), "GET", "/v1/files", None),
@@ -182,8 +205,16 @@ class ClientTest(unittest.TestCase):
             (lambda: c.streams.delete("receipts"), "DELETE", "/v1/streams/receipts", None),
             (lambda: c.inbound.list(q="order", limit=10), "GET", "/v1/inbound?q=order&limit=10", None),
             (lambda: c.inbound.get("inb_1"), "GET", "/v1/inbound/inb_1", None),
+            (lambda: c.inbound.forward("inb_1", {"to": "jane@example.com"}), "POST", "/v1/inbound/inb_1/forward", {"to": "jane@example.com"}),
+            (lambda: c.forwarding_rules.create({"recipient": "support@reply.acme.com", "forward_to": ["team@acme.com"]}), "POST", "/v1/forwarding-rules", {"recipient": "support@reply.acme.com", "forward_to": ["team@acme.com"]}),
+            (lambda: c.forwarding_rules.list(), "GET", "/v1/forwarding-rules", None),
+            (lambda: c.forwarding_rules.get("fwd_1"), "GET", "/v1/forwarding-rules/fwd_1", None),
+            (lambda: c.forwarding_rules.update("fwd_1", {"from_contains": "@stripe.com"}), "PATCH", "/v1/forwarding-rules/fwd_1", {"from_contains": "@stripe.com"}),
+            (lambda: c.forwarding_rules.delete("fwd_1"), "DELETE", "/v1/forwarding-rules/fwd_1", None),
             (lambda: c.api_keys.create({"name": "Billing service", "scope": "sending_access", "environment": "live", "expires_in_days": 90, "domain_id": "dom_1", "stream": "receipts"}), "POST", "/v1/api-keys", {"name": "Billing service", "scope": "sending_access", "environment": "live", "expires_in_days": 90, "domain_id": "dom_1", "stream": "receipts"}),
             (lambda: c.api_keys.list(limit=10), "GET", "/v1/api-keys?limit=10", None),
+            (lambda: c.api_keys.pause("key_1"), "POST", "/v1/api-keys/key_1/pause", None),
+            (lambda: c.api_keys.resume("key_1"), "POST", "/v1/api-keys/key_1/resume", None),
             (lambda: c.api_keys.revoke("key_1"), "POST", "/v1/api-keys/key_1/revoke", None),
             (lambda: c.api_keys.delete("key_1"), "DELETE", "/v1/api-keys/key_1", None),
             (lambda: c.credits.get(), "GET", "/v1/credits", None),
@@ -243,6 +274,7 @@ class MarketingTest(unittest.TestCase):
         ]
         routes: List[Tuple[Callable[[], Any], str, str, Any]] = [
             # Domain tracking
+            (lambda: c.domains.get_connect_link("dom_1"), "GET", "/v1/domains/dom_1/connect-link", None),
             (lambda: c.domains.get_tracking("dom_1"), "GET", "/v1/domains/dom_1/tracking", None),
             (lambda: c.domains.set_tracking("dom_1", "links"), "PUT", "/v1/domains/dom_1/tracking", {"subdomain": "links"}),
             (lambda: c.domains.verify_tracking("dom_1"), "POST", "/v1/domains/dom_1/tracking/verify", None),
@@ -261,6 +293,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.contacts.add_to_segment("jane@example.com", "seg_1"), "POST", "/v1/contacts/jane%40example.com/segments/seg_1", None),
             (lambda: c.contacts.remove_from_segment("con_1", "seg_1"), "DELETE", "/v1/contacts/con_1/segments/seg_1", None),
             (lambda: c.contacts.list_topics("con_1"), "GET", "/v1/contacts/con_1/topics", None),
+            (lambda: c.contacts.list_consents("con_1", limit=5), "GET", "/v1/contacts/con_1/consents?limit=5", None),
             (lambda: c.contacts.update_topics("con_1", [{"id": "top_1", "subscription": "opt_out"}]), "PATCH", "/v1/contacts/con_1/topics", {"topics": [{"id": "top_1", "subscription": "opt_out"}]}),
             (lambda: c.contacts.list_imports(), "GET", "/v1/contacts/imports", None),
             (lambda: c.contacts.get_import("imp_1"), "GET", "/v1/contacts/imports/imp_1", None),
@@ -272,6 +305,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.contact_properties.delete("prop_1"), "DELETE", "/v1/contact-properties/prop_1", None),
             # Segments
             (lambda: c.segments.create({"name": "Customers"}), "POST", "/v1/segments", {"name": "Customers"}),
+            (lambda: c.segments.preview({"type": "rule", "field": "contact.email", "operator": "exists"}), "POST", "/v1/segments/preview", {"conditions": {"type": "rule", "field": "contact.email", "operator": "exists"}}),
             (lambda: c.segments.list(), "GET", "/v1/segments", None),
             (lambda: c.segments.get("seg_1"), "GET", "/v1/segments/seg_1", None),
             (lambda: c.segments.update("seg_1", {"name": "Paying customers"}), "PATCH", "/v1/segments/seg_1", {"name": "Paying customers"}),
@@ -283,6 +317,13 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.topics.get("top_1"), "GET", "/v1/topics/top_1", None),
             (lambda: c.topics.update("top_1", {"description": "Monthly"}), "PATCH", "/v1/topics/top_1", {"description": "Monthly"}),
             (lambda: c.topics.delete("top_1"), "DELETE", "/v1/topics/top_1", None),
+            # Forms
+            (lambda: c.forms.create({"name": "Newsletter", "confirmation": {"from": "news@acme.com"}}), "POST", "/v1/forms", {"name": "Newsletter", "confirmation": {"from": "news@acme.com"}}),
+            (lambda: c.forms.list(), "GET", "/v1/forms", None),
+            (lambda: c.forms.get("frm_1"), "GET", "/v1/forms/frm_1", None),
+            (lambda: c.forms.update("frm_1", {"status": "paused"}), "PATCH", "/v1/forms/frm_1", {"status": "paused"}),
+            (lambda: c.forms.delete("frm_1"), "DELETE", "/v1/forms/frm_1", None),
+            (lambda: c.forms.list_submissions("frm_1", status="pending", limit=5), "GET", "/v1/forms/frm_1/submissions?status=pending&limit=5", None),
             # Marketing
             (lambda: c.marketing.usage(), "GET", "/v1/marketing/usage", None),
             (lambda: c.marketing.get_settings(), "GET", "/v1/marketing/settings", None),
@@ -292,6 +333,8 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.broadcasts.list(limit=10), "GET", "/v1/broadcasts?limit=10", None),
             (lambda: c.broadcasts.get("bc_1"), "GET", "/v1/broadcasts/bc_1", None),
             (lambda: c.broadcasts.update("bc_1", {"subject": "December news", "design": None}), "PATCH", "/v1/broadcasts/bc_1", {"subject": "December news", "design": None}),
+            (lambda: c.broadcasts.update("bc_1", {"ab_test": {"subject": "Or this?", "sample_percent": 40}}), "PATCH", "/v1/broadcasts/bc_1", {"ab_test": {"subject": "Or this?", "sample_percent": 40}}),
+            (lambda: c.broadcasts.update("bc_1", {"ab_test": None}), "PATCH", "/v1/broadcasts/bc_1", {"ab_test": None}),
             (lambda: c.broadcasts.delete("bc_1"), "DELETE", "/v1/broadcasts/bc_1", None),
             (lambda: c.broadcasts.send("bc_1"), "POST", "/v1/broadcasts/bc_1/send", None),
             (lambda: c.broadcasts.send("bc_1", scheduled_at="2026-12-24T09:00:00+07:00"), "POST", "/v1/broadcasts/bc_1/send", {"scheduled_at": "2026-12-24T09:00:00+07:00"}),
@@ -339,6 +382,16 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.inboxes.list_thread_emails("ibx_1", "thr_1"), "GET", "/v1/inboxes/ibx_1/threads/thr_1/emails", None),
             (lambda: c.inboxes.get_thread_email("ibx_1", "thr_1", "inb_1"), "GET", "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1", None),
             (lambda: c.inboxes.reply("ibx_1", "thr_1", "inb_1", {"text": "On it.", "reply_all": True}), "POST", "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/reply", {"text": "On it.", "reply_all": True}),
+            (lambda: c.inboxes.update_thread("ibx_1", "thr_1", {"assignee_email": None}), "PATCH", "/v1/inboxes/ibx_1/threads/thr_1", {"assignee_email": None}),
+            (lambda: c.inboxes.list_threads("ibx_1", assignee="ann@acme.com"), "GET", "/v1/inboxes/ibx_1/threads?assignee=ann%40acme.com", None),
+            (lambda: c.inboxes.search_threads("ibx_1", "refund", assignee="none"), "GET", "/v1/inboxes/ibx_1/threads/search?query=refund&assignee=none", None),
+            (lambda: c.inboxes.forward("ibx_1", "thr_1", "inb_1", {"to": "finance@acme.com", "text": "FYI"}), "POST", "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/forward", {"to": "finance@acme.com", "text": "FYI"}),
+            (lambda: c.inboxes.create_draft("ibx_1", {"thread_id": "thr_1", "reply_to_email_id": "inb_1", "text": "On it."}), "POST", "/v1/inboxes/ibx_1/drafts", {"thread_id": "thr_1", "reply_to_email_id": "inb_1", "text": "On it."}),
+            (lambda: c.inboxes.list_drafts("ibx_1", thread_id="thr_1", limit=10), "GET", "/v1/inboxes/ibx_1/drafts?thread_id=thr_1&limit=10", None),
+            (lambda: c.inboxes.get_draft("ibx_1", "drf_1"), "GET", "/v1/inboxes/ibx_1/drafts/drf_1", None),
+            (lambda: c.inboxes.update_draft("ibx_1", "drf_1", {"subject": "Refund"}), "PATCH", "/v1/inboxes/ibx_1/drafts/drf_1", {"subject": "Refund"}),
+            (lambda: c.inboxes.delete_draft("ibx_1", "drf_1"), "DELETE", "/v1/inboxes/ibx_1/drafts/drf_1", None),
+            (lambda: c.inboxes.send_draft("ibx_1", "drf_1"), "POST", "/v1/inboxes/ibx_1/drafts/drf_1/send", None),
             (lambda: c.inboxes.add_thread_labels("ibx_1", "thr_1", ["lbl_1"]), "POST", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": ["lbl_1"]}),
             (lambda: c.inboxes.set_thread_labels("ibx_1", "thr_1", []), "PUT", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": []}),
             (lambda: c.inboxes.remove_thread_label("ibx_1", "thr_1", "lbl_1"), "DELETE", "/v1/inboxes/ibx_1/threads/thr_1/labels/lbl_1", None),
@@ -362,6 +415,7 @@ class MarketingTest(unittest.TestCase):
         cases: List[Tuple[Callable[[], Any], str]] = [
             (lambda: c.events.send({"event": "user.created", "email": "steve@example.com", "payload": {"plan": "pro"}}, idempotency_key="signup-usr_123"), "/v1/events/send"),
             (lambda: c.inboxes.send("ibx_1", {"to": ["jane@example.com"], "subject": "Hi", "html": "<p>Hi</p>"}, idempotency_key="signup-usr_123"), "/v1/inboxes/ibx_1/emails"),
+            (lambda: c.inbound.forward("inb_1", {"to": ["jane@example.com"]}, idempotency_key="signup-usr_123"), "/v1/inbound/inb_1/forward"),
             (lambda: c.inboxes.reply("ibx_1", "thr_1", "inb_1", {"text": "Thanks"}, idempotency_key="signup-usr_123"), "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/reply"),
         ]
         for invoke, path in cases:

@@ -32,11 +32,11 @@ email = postilon.emails.send({
 
 Requests are plain dicts with the API's own field names (`from` is a Python keyword, so there are no keyword arguments for them), and every method returns the parsed JSON response as a dict. `send` takes every field of [`POST /v1/emails`](https://postilon.com/docs/sending): `cc`, `bcc`, `reply_to` (one address or a list), `headers`, `tags`, `attachments` (Base64 `content`, or a `file_id` from `postilon.files.upload`), `template_id` with `variables` (strings or numbers) or, as in Resend, `"template": {"id": ..., "variables": {...}}`, `scheduled_at` and `stream`. `postilon.types` has `TypedDict` definitions for type checkers.
 
-The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (`create` takes Resend's `custom_return_path`, the return path's subdomain; with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
+The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule), `cancel` and `export_csv`; `domains` (`create` takes Resend's `custom_return_path`, the return path's subdomain; `get_connect_link` and `get_zone_file` add the records at the DNS provider; with a custom tracking subdomain: `get_tracking`, `set_tracking`, `verify_tracking`, `delete_tracking`), `templates`, `files`, `suppressions`, `webhooks`, `inbound`, `forwarding_rules` ([forwarding](https://postilon.com/docs/inbound#forwarding)), `streams` and `analytics`; [inboxes](#inboxes); and marketing email: `contacts`, `contact_properties`, `segments`, `topics`, `forms` ([signup forms](https://postilon.com/docs/forms)), `broadcasts`, `automations`, `events` and `marketing` (usage and settings); and [API keys and credits](#api-keys-and-credits), with `workspaces.usage`. `Postilon(key, base_url=…, timeout=30.0)` changes the API address or the timeout in seconds.
 
 ## Batch
 
-`emails.send_batch` sends up to 100 emails, all or nothing. As in Resend, give a list of emails, each with every field of `send` except `attachments`:
+`emails.send_batch` sends up to 100 emails, by default all or nothing. As in Resend, give a list of emails, each with every field of `send` except `attachments`:
 
 ```python
 result = postilon.emails.send_batch([
@@ -47,6 +47,14 @@ result = postilon.emails.send_batch([
 ```
 
 A dict with shared content and a `batch` of recipients works too: `send_batch({"from": …, "subject": …, "html": …, "batch": [{"to": …, "variables": …, "scheduled_at": …}]})`.
+
+With `batch_validation="permissive"`, as in Resend, an email that fails a check is left out and the others are sent. `errors` says which (`index`, from 0) and why, and `data` holds only the accepted ones:
+
+```python
+result = postilon.emails.send_batch(emails, batch_validation="permissive", idempotency_key="digest-2026-12-22")
+for error in result["errors"]:
+    print(emails[error["index"]]["to"], error["message"])
+```
 
 ## Scheduling and templates
 
@@ -74,7 +82,7 @@ postilon.templates.publish(template["id"])
 postilon.emails.send({"from": "shop@acme.com", "to": "jane@example.com", "template_id": template["id"], "variables": {"order_id": "A-1001", "total": 3}})
 ```
 
-A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. `templates` also has `list`, `get`, `update` (the draft), `duplicate` (a new draft named "… (copy)") and `delete`. A template's optional `alias` (such as `reset-password`, set in `create` or `update`; `None` removes it) works wherever its ID does: in `template_id`, `template["id"]` and every `templates` method.
+A declared variable without a fallback must be sent (`422 missing_template_variable`), and a `number` variable takes a number (`422 invalid_template_variable`). Sending with a template never published fails with `422 template_not_published`. A template's `translations` hold its content in other languages, and `language` in `send` (such as `id` or `pt-BR`) chooses one. Templates can share a header and footer: create a [layout](https://postilon.com/docs/sending#layouts) with `"type": "layout"` and `{{ @content }}` in its HTML, and give its ID as their `layout_id`. `templates` also has `list`, `get`, `update` (the draft), `duplicate` (a new draft named "… (copy)") and `delete`. A template's optional `alias` (such as `reset-password`, set in `create` or `update`; `None` removes it) works wherever its ID does: in `template_id`, `template["id"]` and every `templates` method.
 
 ## Streams
 
@@ -163,7 +171,7 @@ def postilon_webhook():
     return "", 200
 ```
 
-Besides the email events, webhooks can subscribe to [inbox events](https://postilon.com/docs/webhooks#inbox-events): `inbox.created`, `inbox.updated`, `inbox.deleted`, `inbox.thread.created`, `inbox.email.received`, `inbox.email.sent`, `inbox.thread.folder.updated`, `inbox.thread.read.updated` and `inbox.thread.labels.updated`. Their `data` is typed as `postilon.types.InboxEventData`, such as `thread` and `email` (the message without its `html` and `text`) for `inbox.email.received`; `"subscribed_events": ["*"]` gets every type, including those added later.
+Besides the email events, webhooks can subscribe to [inbox events](https://postilon.com/docs/webhooks#inbox-events): `inbox.created`, `inbox.updated`, `inbox.deleted`, `inbox.thread.created`, `inbox.email.received`, `inbox.email.sent`, `inbox.thread.folder.updated`, `inbox.thread.read.updated`, `inbox.thread.labels.updated`, `inbox.thread.assigned`, `inbox.thread.unassigned` and the drafts' `inbox.draft.created`, `inbox.draft.updated`, `inbox.draft.deleted` and `inbox.draft.sent`. Their `data` is typed as `postilon.types.InboxEventData`, such as `thread` and `email` (the message without its `html` and `text`) for `inbox.email.received`; `"subscribed_events": ["*"]` gets every type, including those added later.
 
 `postilon.webhooks.verify_signature(...)` is the same function. Answer with a `2xx` within 8 seconds and do slow work afterwards. Events can arrive more than once and out of order, so use the event `id` to ignore duplicates. See [Webhooks](https://postilon.com/docs/webhooks).
 
@@ -196,6 +204,14 @@ broadcast = postilon.broadcasts.create({
 })
 postilon.broadcasts.test(broadcast["id"], ["you@acme.com"])
 postilon.broadcasts.send(broadcast["id"], scheduled_at="2026-12-24T09:00:00+07:00")  # or now, without scheduled_at
+```
+
+A segment with `conditions` is [dynamic](https://postilon.com/docs/audience#dynamic-segments): it holds the contacts that meet them, kept up to date as contacts change.
+
+```python
+conditions = {"type": "rule", "field": "contact.properties.plan", "operator": "eq", "value": "pro"}
+postilon.segments.preview(conditions)["contact_count"]  # how many match now
+postilon.segments.create({"name": "Pro customers", "conditions": conditions})
 ```
 
 `contacts.import_csv(data, column_map=…, on_conflict="skip")` imports a CSV (bytes or str). A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `status_reason`. See [Broadcasts](https://postilon.com/docs/broadcasts).
@@ -270,6 +286,12 @@ While it waits, the run's step has the `status` `waiting`, the `event_name` and 
 run = postilon.automations.retry_run("aut_…", "run_…")
 ```
 
+[Exit events](https://postilon.com/docs/automations#exit-events) end a contact's run early, wherever it is, with the status `exited`:
+
+```python
+postilon.automations.update("aut_…", {"exit_events": [{"event_name": "order.paid"}]})
+```
+
 ## Inboxes
 
 An [inbox](https://postilon.com/docs/inboxes) keeps the mail to an address on an inbound domain in threads. An inbox is named by its ID or its address:
@@ -285,7 +307,7 @@ for thread in threads["data"]:
     postilon.inboxes.update_thread("support@reply.acme.com", thread["id"], {"folder": "archive"})
 ```
 
-`inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
+`inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread, `forward` sends a message on with its attachments, and `create_draft` saves a reply or a new email that your team can change before `send_draft` (also `list_drafts`, `get_draft`, `update_draft`, `delete_draft`). `update_thread` with `assignee_email` assigns a thread to a member. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
 
 ## API keys and credits
 
@@ -296,10 +318,11 @@ created = postilon.api_keys.create({"name": "Billing service", "scope": "sending
 token = created["token"]  # ps_live_…
 
 sent = postilon.emails.list(api_key_id=created["api_key"]["id"])  # emails this key sent
-postilon.api_keys.revoke(created["api_key"]["id"])  # stops it at once
+postilon.api_keys.pause(created["api_key"]["id"])  # stops it until resume()
+postilon.api_keys.revoke(created["api_key"]["id"])  # stops it for good
 ```
 
-`create` also takes `environment` (`live` or `test`), `expires_in_days` and `domain_id`, which lets the key send only from that domain. A key cannot create one that may do more than itself (`403 insufficient_scope`).
+`create` also takes `environment` (`live` or `test`), `expires_in_days` and `domain_id`, which lets the key send only from that domain. With the scope `custom`, `permissions` such as `{"emails": "write", "domains": "read"}` open only those [parts of the API](https://postilon.com/docs/api#key-permissions). A key cannot create one that may do more than itself (`403 insufficient_scope`).
 
 `postilon.credits.get()` returns the `credit_balance`, the `next_expiry` and `live_sent_24h`; `credits.list_ledger(limit=…, offset=…)` lists every change of the balance, newest first. Credits are bought in the dashboard. `postilon.workspaces.usage()` returns the domains and members against the workspace's limits, and `emails.export_csv()` every email of the workspace as CSV text.
 

@@ -12,7 +12,9 @@ from ._client import (
     Emails,
     Events,
     Files,
+    Forms,
     Inboxes,
+    ForwardingRules,
     Inbound,
     Marketing,
     Postilon,
@@ -27,7 +29,7 @@ from ._client import (
 from ._errors import PostilonError
 from ._signature import verify_webhook_signature
 
-__version__ = "1.11.1"
+__version__ = "1.12.0"
 
 __all__ = [
     "Postilon",
@@ -39,6 +41,7 @@ __all__ = [
     "Files",
     "Suppressions",
     "Webhooks",
+    "ForwardingRules",
     "Inbound",
     "Streams",
     "Analytics",
@@ -46,6 +49,7 @@ __all__ = [
     "ContactProperties",
     "Segments",
     "Topics",
+    "Forms",
     "Marketing",
     "Broadcasts",
     "Automations",

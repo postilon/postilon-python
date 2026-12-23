@@ -26,24 +26,35 @@ from .types import (
     CreateContactPropertyParams,
     CreateDomainParams,
     CreateEventParams,
+    CreateDraftParams,
     CreateInboxParams,
     CreateLabelParams,
     CreateStreamParams,
     CreateSuppressionParams,
     CreateTemplateParams,
+    CreateFormParams,
     CreateTopicParams,
     CreateWebhookParams,
     Credits as CreditsResult,
     CustomEvent,
     Deleted,
     Domain,
+    DomainConnectLink,
     DomainVerification,
+    CheckEmailParams,
     Email,
+    EmailCheck,
     FileObject,
     Folder,
+    CreateForwardingRuleParams,
+    ForwardingRule,
+    ForwardInboundParams,
+    ForwardParams,
+    UpdateForwardingRuleParams,
     InboundEmail,
     Inbox,
     InboxDeleted,
+    InboxDraft,
     InboxEmailParams,
     InboxEmailResponse,
     InboxLabel,
@@ -67,6 +78,8 @@ from .types import (
     Stream,
     Suppression,
     Template,
+    TemplateVersion,
+    Form,
     Topic,
     TopicChoice,
     TrackingDomain,
@@ -77,11 +90,14 @@ from .types import (
     UpdateDomainParams,
     UpdateEmailParams,
     UpdateEventParams,
+    UpdateDraftParams,
     UpdateInboxParams,
     UpdateLabelParams,
     UpdateStreamParams,
     UpdateTemplateParams,
     UpdateThreadParams,
+    UpdateSegmentParams,
+    UpdateFormParams,
     UpdateTopicParams,
     UpdateWebhookParams,
     UploadFileParams,
@@ -91,7 +107,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.11.1"
+USER_AGENT = "postilon-python/1.12.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -134,6 +150,7 @@ class _Transport:
         query: Optional[Query] = None,
         body: Any = None,
         idempotency_key: Optional[str] = None,
+        batch_validation: Optional[str] = None,
         raw: bool = False,
         form: Optional[Tuple[bytes, str]] = None,
     ) -> Any:
@@ -154,6 +171,8 @@ class _Transport:
             data, headers["Content-Type"] = form
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
+        if batch_validation:
+            headers["X-Batch-Validation"] = batch_validation
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as res:
@@ -185,12 +204,14 @@ class Postilon:
         self.suppressions = Suppressions(transport)
         self.webhooks = Webhooks(transport)
         self.inbound = Inbound(transport)
+        self.forwarding_rules = ForwardingRules(transport)
         self.streams = Streams(transport)
         self.analytics = Analytics(transport)
         self.contacts = Contacts(transport)
         self.contact_properties = ContactProperties(transport)
         self.segments = Segments(transport)
         self.topics = Topics(transport)
+        self.forms = Forms(transport)
         self.marketing = Marketing(transport)
         self.broadcasts = Broadcasts(transport)
         self.automations = Automations(transport)
@@ -212,11 +233,24 @@ class Emails(_Resource):
         with the same key and body returns the original response instead of sending again."""
         return cast(SendEmailResponse, self._t.request("POST", "/v1/emails", body=params, idempotency_key=idempotency_key))
 
-    def send_batch(self, params: Union[Sequence[SendEmailParams], SendBatchParams]) -> SendBatchResponse:
-        """``POST /v1/emails/batch``: up to 100 emails, all or nothing. Either a list of whole emails, each
-        with its own ``from``, ``to``, content and ``scheduled_at`` (as Resend's batch send, without
-        ``attachments``), or shared content with a ``batch`` of recipients."""
-        return cast(SendBatchResponse, self._t.request("POST", "/v1/emails/batch", body=params))
+    def send_batch(
+        self,
+        params: Union[Sequence[SendEmailParams], SendBatchParams],
+        *,
+        idempotency_key: Optional[str] = None,
+        batch_validation: Optional[Literal["strict", "permissive"]] = None,
+    ) -> SendBatchResponse:
+        """``POST /v1/emails/batch``: up to 100 emails. Either a list of whole emails, each with its own
+        ``from``, ``to``, content and ``scheduled_at`` (as Resend's batch send, without ``attachments``),
+        or shared content with a ``batch`` of recipients. One email that cannot be sent refuses the whole
+        batch; with ``batch_validation="permissive"`` it is left out and listed in the response's
+        ``errors`` instead. ``idempotency_key`` covers the whole batch."""
+        return cast(
+            SendBatchResponse,
+            self._t.request(
+                "POST", "/v1/emails/batch", body=params, idempotency_key=idempotency_key, batch_validation=batch_validation
+            ),
+        )
 
     def get(self, email_id: str) -> Email:
         """``GET /v1/emails/{id}``, with its events."""
@@ -233,10 +267,13 @@ class Emails(_Resource):
         stream: Optional[str] = None,
         api_key_id: Optional[str] = None,
         days: Optional[int] = None,
+        tag: Optional[str] = None,
+        template_id: Optional[str] = None,
     ) -> ListPage:
         """``GET /v1/emails``, newest first. ``q`` searches the subject, ID, sender and recipients;
         ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``api_key_id``
-        keeps emails sent with that API key; ``days`` keeps emails from the last N days."""
+        keeps emails sent with that API key; ``days`` keeps emails from the last N days;
+        ``tag`` keeps one tag, as ``name:value`` or a name; ``template_id`` one template's emails."""
         query: Query = {
             "limit": limit,
             "offset": offset,
@@ -246,6 +283,8 @@ class Emails(_Resource):
             "stream": stream,
             "api_key_id": api_key_id,
             "days": days,
+            "tag": tag,
+            "template_id": template_id,
         }
         return cast(ListPage, self._t.request("GET", "/v1/emails", query=query))
 
@@ -259,9 +298,36 @@ class Emails(_Resource):
         """A queued or scheduled email; fails with ``409 cannot_cancel`` once delivery started."""
         return cast(Email, self._t.request("POST", f"/v1/emails/{_id(email_id)}/cancel"))
 
-    def export_csv(self) -> str:
-        """``GET /v1/emails/export.csv``: every email of the workspace as CSV text, newest first."""
-        return cast(bytes, self._t.request("GET", "/v1/emails/export.csv", raw=True)).decode("utf-8")
+    def check(self, params: CheckEmailParams) -> EmailCheck:
+        """``POST /v1/emails/check``: looks for problems in an email without sending it, and opens its
+        links. At most 20 a minute."""
+        return cast(EmailCheck, self._t.request("POST", "/v1/emails/check", body=params))
+
+    def export_csv(
+        self,
+        *,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        source: Optional[str] = None,
+        stream: Optional[str] = None,
+        api_key_id: Optional[str] = None,
+        days: Optional[int] = None,
+        tag: Optional[str] = None,
+        template_id: Optional[str] = None,
+    ) -> str:
+        """``GET /v1/emails/export.csv``: the workspace's emails as CSV text, newest first; all of them,
+        or those the filters of ``list`` match."""
+        query: Query = {
+            "status": status,
+            "q": q,
+            "source": source,
+            "stream": stream,
+            "api_key_id": api_key_id,
+            "days": days,
+            "tag": tag,
+            "template_id": template_id,
+        }
+        return cast(bytes, self._t.request("GET", "/v1/emails/export.csv", query=query, raw=True)).decode("utf-8")
 
 
 class Domains(_Resource):
@@ -277,6 +343,15 @@ class Domains(_Resource):
     def verify(self, domain_id: str) -> DomainVerification:
         """Checks the domain's DNS records now."""
         return cast(DomainVerification, self._t.request("POST", f"/v1/domains/{_id(domain_id)}/verify"))
+
+    def get_connect_link(self, domain_id: str) -> DomainConnectLink:
+        """A link at which the owner of the domain approves adding its missing DNS records, when its DNS
+        is at Cloudflare; ``supported`` is ``False`` otherwise."""
+        return cast(DomainConnectLink, self._t.request("GET", f"/v1/domains/{_id(domain_id)}/connect-link"))
+
+    def get_zone_file(self, domain_id: str) -> str:
+        """The records DNS does not have yet as a zone file (BIND's format), to import at a DNS provider."""
+        return cast(bytes, self._t.request("GET", f"/v1/domains/{_id(domain_id)}/zone-file", raw=True)).decode("utf-8")
 
     def update(self, domain_id: str, params: UpdateDomainParams) -> Domain:
         """Turns open or click tracking on or off, or inbound email (``inbound_domain``, ``""`` for off)."""
@@ -307,8 +382,9 @@ class Templates(_Resource):
     def create(self, params: CreateTemplateParams) -> Template:
         return cast(Template, self._t.request("POST", "/v1/templates", body=params))
 
-    def list(self, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
-        return cast(ListPage, self._t.request("GET", "/v1/templates", query={"limit": limit, "offset": offset}))
+    def list(self, *, folder: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """Lists templates; ``folder`` keeps only those in that folder."""
+        return cast(ListPage, self._t.request("GET", "/v1/templates", query={"folder": folder, "limit": limit, "offset": offset}))
 
     def get(self, template_id: str) -> Template:
         return cast(Template, self._t.request("GET", f"/v1/templates/{_id(template_id)}"))
@@ -324,6 +400,21 @@ class Templates(_Resource):
     def duplicate(self, template_id: str) -> Template:
         """Copies the draft into a new draft template named "<name> (copy)"."""
         return cast(Template, self._t.request("POST", f"/v1/templates/{_id(template_id)}/duplicate"))
+
+    def list_versions(self, template_id: str, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """The versions the template was published in, newest first, without their content; the newest
+        50 are kept."""
+        return cast(
+            ListPage,
+            self._t.request("GET", f"/v1/templates/{_id(template_id)}/versions", query={"limit": limit, "offset": offset}),
+        )
+
+    def get_version(self, template_id: str, version: int) -> TemplateVersion:
+        return cast(TemplateVersion, self._t.request("GET", f"/v1/templates/{_id(template_id)}/versions/{int(version)}"))
+
+    def restore_version(self, template_id: str, version: int) -> Template:
+        """Copies a version into the draft, replacing it; emails use it once the draft is published."""
+        return cast(Template, self._t.request("POST", f"/v1/templates/{_id(template_id)}/versions/{int(version)}/restore"))
 
     def delete(self, template_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/templates/{_id(template_id)}"))
@@ -417,6 +508,32 @@ class Inbound(_Resource):
         """The message as received (RFC 5322), as bytes for ``email.message_from_bytes``."""
         return cast(bytes, self._t.request("GET", f"/v1/inbound/{_id(inbound_id)}/raw", raw=True))
 
+    def forward(self, inbound_id: str, params: ForwardInboundParams, *, idempotency_key: Optional[str] = None) -> SendEmailResponse:
+        """Sends the email on to other addresses, with its attachments; answers go to its sender.
+        Needs a live key; one credit per recipient."""
+        path = f"/v1/inbound/{_id(inbound_id)}/forward"
+        return cast(SendEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
+
+
+class ForwardingRules(_Resource):
+    """Rules that forward received email (https://postilon.com/docs/inbound#forwarding). Changing
+    them needs a live key."""
+
+    def create(self, params: CreateForwardingRuleParams) -> ForwardingRule:
+        return cast(ForwardingRule, self._t.request("POST", "/v1/forwarding-rules", body=params))
+
+    def list(self) -> ListPage:
+        return cast(ListPage, self._t.request("GET", "/v1/forwarding-rules"))
+
+    def get(self, rule_id: str) -> ForwardingRule:
+        return cast(ForwardingRule, self._t.request("GET", f"/v1/forwarding-rules/{_id(rule_id)}"))
+
+    def update(self, rule_id: str, params: UpdateForwardingRuleParams) -> ForwardingRule:
+        return cast(ForwardingRule, self._t.request("PATCH", f"/v1/forwarding-rules/{_id(rule_id)}", body=params))
+
+    def delete(self, rule_id: str) -> Deleted:
+        return cast(Deleted, self._t.request("DELETE", f"/v1/forwarding-rules/{_id(rule_id)}"))
+
 
 class Streams(_Resource):
     """Sending streams keep kinds of email apart, each with its own suppressions. ``transactional``
@@ -453,10 +570,13 @@ class Analytics(_Resource):
         source: Optional[str] = None,
         stream: Optional[str] = None,
         domain: Optional[str] = None,
+        tag: Optional[str] = None,
+        template_id: Optional[str] = None,
     ) -> AnalyticsResult:
         """``GET /v1/analytics``: the workspace's emails per day. The range is the last ``days`` (default
         30, at most 366), or ``from_`` to ``to`` (``YYYY-MM-DD``); ``tz`` is an IANA time zone (default
-        UTC); ``domain`` keeps one sender domain, such as ``acme.com``."""
+        UTC); ``domain`` keeps one sender domain, such as ``acme.com``; ``tag`` one tag, as
+        ``name:value`` or a name; ``template_id`` the emails sent with one template."""
         query: Query = {
             "days": days,
             "from": from_,
@@ -466,6 +586,8 @@ class Analytics(_Resource):
             "source": source,
             "stream": stream,
             "domain": domain,
+            "tag": tag,
+            "template_id": template_id,
         }
         return cast(AnalyticsResult, self._t.request("GET", "/v1/analytics", query=query))
 
@@ -488,6 +610,10 @@ class Contacts(_Resource):
         """Newest first; ``q`` searches the address and names, ``segment_id`` keeps one segment's contacts."""
         query: Query = {"q": q, "segment_id": segment_id, "limit": limit, "offset": offset}
         return cast(ListPage, self._t.request("GET", "/v1/contacts", query=query))
+
+    def export_csv(self) -> str:
+        """``GET /v1/contacts/export.csv``: every contact as CSV text, oldest first, with one column per property."""
+        return cast(bytes, self._t.request("GET", "/v1/contacts/export.csv", raw=True)).decode("utf-8")
 
     def get(self, contact: str) -> Contact:
         return cast(Contact, self._t.request("GET", f"/v1/contacts/{_id(contact)}"))
@@ -516,6 +642,10 @@ class Contacts(_Resource):
     def update_topics(self, contact: str, topics: List[TopicChoice]) -> ListPage:
         """Sets the contact's choice for the topics given, and returns its subscription to every topic."""
         return cast(ListPage, self._t.request("PATCH", f"/v1/contacts/{_id(contact)}/topics", body={"topics": topics}))
+
+    def list_consents(self, contact: str, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """The changes of the contact's subscriptions (``ContactConsent``), newest first."""
+        return cast(ListPage, self._t.request("GET", f"/v1/contacts/{_id(contact)}/consents", query={"limit": limit, "offset": offset}))
 
     def import_csv(
         self,
@@ -587,8 +717,12 @@ class Segments(_Resource):
     def get(self, segment_id: str) -> Segment:
         return cast(Segment, self._t.request("GET", f"/v1/segments/{_id(segment_id)}"))
 
-    def update(self, segment_id: str, params: SegmentParams) -> Segment:
-        """Renames the segment."""
+    def preview(self, conditions: Dict[str, Any]) -> Dict[str, int]:
+        """``contact_count``: how many contacts meet ``conditions`` now, without creating a segment."""
+        return cast(Dict[str, int], self._t.request("POST", "/v1/segments/preview", body={"conditions": conditions}))
+
+    def update(self, segment_id: str, params: UpdateSegmentParams) -> Segment:
+        """Renames the segment, or replaces a dynamic segment's conditions."""
         return cast(Segment, self._t.request("PATCH", f"/v1/segments/{_id(segment_id)}", body=params))
 
     def delete(self, segment_id: str) -> Deleted:
@@ -620,6 +754,33 @@ class Topics(_Resource):
 
     def delete(self, topic_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/topics/{_id(topic_id)}"))
+
+
+class Forms(_Resource):
+    """Signup forms that add people to the Audience (https://postilon.com/docs/forms)."""
+
+    def create(self, params: CreateFormParams) -> Form:
+        return cast(Form, self._t.request("POST", "/v1/forms", body=params))
+
+    def list(self) -> ListPage:
+        return cast(ListPage, self._t.request("GET", "/v1/forms"))
+
+    def get(self, form_id: str) -> Form:
+        return cast(Form, self._t.request("GET", f"/v1/forms/{_id(form_id)}"))
+
+    def update(self, form_id: str, params: UpdateFormParams) -> Form:
+        return cast(Form, self._t.request("PATCH", f"/v1/forms/{_id(form_id)}", body=params))
+
+    def delete(self, form_id: str) -> Deleted:
+        """Deletes the form and its signups; the contacts stay."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/forms/{_id(form_id)}"))
+
+    def list_submissions(
+        self, form_id: str, *, status: Optional[Literal["pending", "confirmed"]] = None, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> ListPage:
+        """Who signed up, newest first: one entry per email address."""
+        query: Query = {"status": status, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/forms/{_id(form_id)}/submissions", query=query))
 
 
 class Marketing(_Resource):
@@ -817,13 +978,23 @@ class Inboxes(_Resource):
         folders: Optional[Sequence[Folder]] = None,
         labels: Optional[Sequence[str]] = None,
         read: Optional[bool] = None,
+        assignee: Optional[str] = None,
         q: Optional[str] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
     ) -> ListPage:
         """Threads (``InboxThread``), most recently active first: in ``folders`` (default ``inbox``),
-        with any of ``labels`` (label IDs), read or unread."""
-        query: Query = {"folders": _csv(folders), "labels": _csv(labels), "read": _bool(read), "q": q, "limit": limit, "offset": offset}
+        with any of ``labels`` (label IDs), read or unread, assigned to ``assignee`` (a member's email
+        address, or ``"none"``)."""
+        query: Query = {
+            "folders": _csv(folders),
+            "labels": _csv(labels),
+            "read": _bool(read),
+            "assignee": assignee,
+            "q": q,
+            "limit": limit,
+            "offset": offset,
+        }
         return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads", query=query))
 
     def search_threads(
@@ -834,18 +1005,27 @@ class Inboxes(_Resource):
         folders: Optional[Sequence[Folder]] = None,
         labels: Optional[Sequence[str]] = None,
         read: Optional[bool] = None,
+        assignee: Optional[str] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
     ) -> ListPage:
         """Threads whose subject, addresses or text match ``query``, with the filters of ``list_threads``."""
-        params: Query = {"query": query, "folders": _csv(folders), "labels": _csv(labels), "read": _bool(read), "limit": limit, "offset": offset}
+        params: Query = {
+            "query": query,
+            "folders": _csv(folders),
+            "labels": _csv(labels),
+            "read": _bool(read),
+            "assignee": assignee,
+            "limit": limit,
+            "offset": offset,
+        }
         return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads/search", query=params))
 
     def get_thread(self, inbox: str, thread_id: str) -> InboxThread:
         return cast(InboxThread, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}"))
 
     def update_thread(self, inbox: str, thread_id: str, params: UpdateThreadParams) -> InboxThread:
-        """Marks the thread read or unread, or moves it to another ``folder``."""
+        """Marks the thread read or unread, moves it to another ``folder``, or assigns it to a member."""
         path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}"
         return cast(InboxThread, self._t.request("PATCH", path, body=params))
 
@@ -867,6 +1047,42 @@ class Inboxes(_Resource):
         """Answers a message in the thread, from the inbox's address. Needs a live key; one credit per recipient."""
         path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails/{_id(email_id)}/reply"
         return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
+
+    def forward(
+        self, inbox: str, thread_id: str, email_id: str, params: ForwardParams, *, idempotency_key: Optional[str] = None
+    ) -> InboxEmailResponse:
+        """Sends a message of the thread on, under a note, with its attachments. Needs a live key; one
+        credit per recipient."""
+        path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails/{_id(email_id)}/forward"
+        return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
+
+    def create_draft(self, inbox: str, params: CreateDraftParams) -> InboxDraft:
+        """Saves an email or a reply to send later. A message has one draft at a time: asking for a second
+        returns the first, unchanged."""
+        return cast(InboxDraft, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/drafts", body=params))
+
+    def list_drafts(
+        self, inbox: str, *, thread_id: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None
+    ) -> ListPage:
+        """Drafts (``InboxDraft``), last changed first; with ``thread_id``, only the replies in that thread."""
+        query: Query = {"thread_id": thread_id, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/drafts", query=query))
+
+    def get_draft(self, inbox: str, draft_id: str) -> InboxDraft:
+        return cast(InboxDraft, self._t.request("GET", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}"))
+
+    def update_draft(self, inbox: str, draft_id: str, params: UpdateDraftParams) -> InboxDraft:
+        """Changes the fields given; ``html`` or ``text`` replaces both."""
+        return cast(InboxDraft, self._t.request("PATCH", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}", body=params))
+
+    def delete_draft(self, inbox: str, draft_id: str) -> InboxDeleted:
+        """Discards the draft."""
+        return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}"))
+
+    def send_draft(self, inbox: str, draft_id: str) -> InboxEmailResponse:
+        """Sends the draft, which is then gone. Needs a live key; one credit per recipient. A draft is
+        sent once: sending it again returns the same email."""
+        return cast(InboxEmailResponse, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/send"))
 
     def add_thread_labels(self, inbox: str, thread_id: str, labels: List[str]) -> ListPage:
         """Adds labels (``lbl_…``) to the thread and returns its labels."""
@@ -906,6 +1122,7 @@ __all__ = [
     "Files",
     "Suppressions",
     "Webhooks",
+    "ForwardingRules",
     "Inbound",
     "Streams",
     "Analytics",
@@ -913,6 +1130,7 @@ __all__ = [
     "ContactProperties",
     "Segments",
     "Topics",
+    "Forms",
     "Marketing",
     "Broadcasts",
     "Automations",
@@ -932,8 +1150,16 @@ class ApiKeys(_Resource):
         """Keys without their secret."""
         return cast(ListPage, self._t.request("GET", "/v1/api-keys", query={"limit": limit, "offset": offset}))
 
+    def pause(self, api_key_id: str) -> ApiKey:
+        """Stops the key until it is resumed."""
+        return cast(ApiKey, self._t.request("POST", f"/v1/api-keys/{_id(api_key_id)}/pause"))
+
+    def resume(self, api_key_id: str) -> ApiKey:
+        """Lets a paused key work again. A restricted key cannot resume one that may do more."""
+        return cast(ApiKey, self._t.request("POST", f"/v1/api-keys/{_id(api_key_id)}/resume"))
+
     def revoke(self, api_key_id: str) -> ApiKey:
-        """Stops the key at once; it stays listed as ``revoked``."""
+        """Stops the key at once, for good; it stays listed as ``revoked``."""
         return cast(ApiKey, self._t.request("POST", f"/v1/api-keys/{_id(api_key_id)}/revoke"))
 
     def delete(self, api_key_id: str) -> Deleted:
