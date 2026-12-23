@@ -337,6 +337,9 @@ class Domain(TypedDict, total=False):
     """The domain (or its subdomain) that receives email; empty while inbound is off."""
     inbound_record: DnsRecord
     """The MX record the inbound domain needs; on a single domain while inbound is on."""
+    verified_elsewhere: bool
+    """Another workspace has this domain verified. It moves here once this workspace's records replace
+    theirs in DNS and ``domains.verify`` finds them. On a single domain that is not verified yet."""
     verified_at: str
     created_at: str
 
@@ -1337,6 +1340,9 @@ class Contact(TypedDict, total=False):
     email: str
     first_name: str
     last_name: str
+    language: str
+    """A language tag such as ``id`` or ``pt-BR``, which chooses the translation of a broadcast or automation
+    email; empty when not known."""
     unsubscribed: bool
     """True stops every broadcast to the contact; transactional email is not affected."""
     properties: Dict[str, PropertyValue]
@@ -1374,6 +1380,8 @@ class UpdateContactParams(TypedDict, total=False):
 
     first_name: str
     last_name: str
+    language: str
+    """A language tag such as ``id`` or ``pt-BR``; empty removes it."""
     unsubscribed: bool
     properties: Dict[str, Optional[PropertyValue]]
     segments: List[SegmentRef]
@@ -1654,38 +1662,85 @@ class BroadcastStats(TypedDict):
     canceled: int
 
 
-class BroadcastABTestParams(TypedDict, total=False):
-    """Version B of a broadcast, and how it is tested: a sample of the segment gets version A (the
-    broadcast's own subject, preview text and content) or B, half each, and the better one goes to the rest."""
+ABVersionLetter = Literal["a", "b", "c", "d"]
 
-    subject: str
-    """Left out or empty, the same as version A's; ``preview_text`` too."""
-    preview_text: str
-    html: str
-    """Version B's content; with neither ``html`` nor ``text``, the same as version A's. With only one of them,
-    version B goes out without the other. It needs an unsubscribe link of its own."""
-    text: str
-    design: Optional[Dict[str, Any]]
-    """The visual editor's design of version B's ``html``."""
+ABVersionParams = TypedDict(
+    "ABVersionParams",
+    {
+        "from": str,
+        "subject": str,
+        "preview_text": str,
+        "html": str,
+        "text": str,
+        "design": Optional[Dict[str, Any]],
+    },
+    total=False,
+)
+"""What a version of an A/B test has of its own; what is left out or empty is the same as version A's.
+``from`` is another sender, on a verified domain. ``html`` and ``text`` need an unsubscribe link."""
+
+
+class BroadcastABTestParams(ABVersionParams, total=False):
+    """Version B of a broadcast, up to two more, and how they are tested: a sample of the segment gets
+    version A (the broadcast's own sender, subject, preview text and content) or another version, in
+    equal shares, and the best one goes to the rest."""
+
+    more_versions: List[ABVersionParams]
+    """Versions C and D."""
     sample_percent: int
-    """10 to 100, 20 by default. With 100, the whole segment gets A or B."""
+    """10 to 100, 20 by default. 100 tests on the whole segment, without a winner."""
     metric: Literal["opened", "clicked"]
-    """What the better version has more of; ``opened`` by default."""
+    """The winner is the version with the higher rate of this; ``opened`` by default."""
     wait_hours: int
     """From the test to choosing the winner, 1 to 72; 4 by default."""
 
 
-class BroadcastABTestStats(TypedDict):
+class _BroadcastABTestStatsRequired(TypedDict):
     a: BroadcastStats
     b: BroadcastStats
+
+
+class BroadcastABTestStats(_BroadcastABTestStatsRequired, total=False):
+    c: BroadcastStats
+    d: BroadcastStats
+
+
+class ABTestResult(TypedDict):
+    """Which version leads an A/B test, and how sure that is."""
+
+    leader: ABVersionLetter
+    confidence: Optional[float]
+    """How unlikely it is that the lead is chance, in percent up to 99.9; ``None`` with too few emails to tell."""
+    significant: bool
+    """The confidence is 95 or more."""
 
 
 class BroadcastABTest(BroadcastABTestParams, total=False):
     winner_at: Optional[str]
     """When the winner is chosen; ``None`` until the test is sent."""
-    winner: Literal["", "a", "b"]
+    winner: Literal["", "a", "b", "c", "d"]
     stats: BroadcastABTestStats
     """The test's own emails; ``broadcasts.get`` only."""
+    result: ABTestResult
+    """On ``broadcasts.get`` once sent."""
+
+
+class _ContentTranslationRequired(TypedDict):
+    language: str
+    """A language tag such as ``id`` or ``pt-BR``."""
+
+
+class ContentTranslation(_ContentTranslationRequired, total=False):
+    """A broadcast's, or an automation email's, content in another language. A contact gets the one in their
+    language, else in the wider language (``pt`` for ``pt-BR``), else the main content. What is left out or
+    empty is the same as in the main content."""
+
+    subject: str
+    preview_text: str
+    html: str
+    """With an unsubscribe link."""
+    text: str
+    design: Optional[Dict[str, Any]]
 
 
 Broadcast = TypedDict(
@@ -1705,6 +1760,7 @@ Broadcast = TypedDict(
         "status": BroadcastStatus,
         "status_reason": str,
         "ab_test": Optional[BroadcastABTest],
+        "translations": List[ContentTranslation],
         "scheduled_at": Optional[str],
         "sent_at": Optional[str],
         "recipients": int,
@@ -1733,11 +1789,13 @@ UpdateBroadcastParams = TypedDict(
         "text": str,
         "design": Optional[Dict[str, Any]],
         "ab_test": Optional[BroadcastABTestParams],
+        "translations": Optional[List[ContentTranslation]],
     },
     total=False,
 )
 """Fields left out keep their value. ``design`` belongs to the dashboard's visual editor;
-``ab_test`` replaces the whole A/B test, and ``None`` removes it."""
+``ab_test`` replaces the whole A/B test, and ``None`` removes it. ``translations`` are up to 20 other
+languages, all of them at once, and ``None`` removes them; not together with ``ab_test``."""
 
 
 class CreateBroadcastParams(UpdateBroadcastParams, total=False):
@@ -1788,11 +1846,12 @@ class _AutomationStepRequired(TypedDict):
         "contact_delete",
     ]
     config: Dict[str, Any]
-    """``send_email``: ``from``, ``reply_to`` (an address or a list), ``subject``, ``html`` …; ``delay``: ``{"duration": "3 days"}``;
+    """``send_email``: ``from``, ``reply_to`` (an address or a list), ``subject``, ``html`` …, and either ``ab_test``
+    (a version as in ``ABVersionParams``, with ``more_versions`` and ``metric``) or ``translations``; ``delay``: ``{"duration": "3 days"}``;
     ``condition``: a rule, or ``and`` / ``or`` of rules; ``wait_for_event``: ``event_name``, optional
     ``timeout`` (``"3 days"``, at most and by default ``"30 days"``) and ``filter_rule`` (a condition on
     the event that arrives); ``add_to_segment``: ``{"segment_id": "seg_…"}``; ``contact_update``: any of
-    ``first_name``, ``last_name``, ``unsubscribed`` and ``properties``, as ``contacts.update`` takes them
+    ``first_name``, ``last_name``, ``language``, ``unsubscribed`` and ``properties``, as ``contacts.update`` takes them
     (``properties`` are merged, and ``None`` removes one), each value fixed or a variable such as
     ``{"var": "event.plan"}`` or ``{"var": "contact.first_name"}``; ``topic_update``:
     ``{"topic_id": "top_…", "subscription": "opt_in"}`` (or ``opt_out``); ``skip_repeats``:
@@ -1854,6 +1913,16 @@ class Automation(TypedDict, total=False):
     updated_at: str
     stats: AutomationStats
     """Only from ``automations.get``."""
+    ab_tests: List["AutomationABTest"]
+    """The results of each A/B test in the steps, since its versions last changed; only from ``automations.get``."""
+
+
+class AutomationABTest(TypedDict):
+    key: str
+    """The step's key."""
+    metric: Literal["opened", "clicked"]
+    stats: BroadcastABTestStats
+    result: ABTestResult
 
 
 class UpdateAutomationParams(TypedDict, total=False):
@@ -1911,6 +1980,7 @@ class ContactChanges(TypedDict, total=False):
 
     first_name: str
     last_name: str
+    language: str
     unsubscribed: bool
     properties: Dict[str, Optional[PropertyValue]]
     """The properties that changed; a removed one is ``None``."""
