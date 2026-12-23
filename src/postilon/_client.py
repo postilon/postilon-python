@@ -48,6 +48,7 @@ from .types import (
     EmailCheck,
     EmailValidation,
     EmailValidationList,
+    SharedEmail,
     FileObject,
     Folder,
     CreateForwardingRuleParams,
@@ -111,7 +112,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.16.0"
+USER_AGENT = "postilon-python/1.17.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -326,6 +327,11 @@ class Emails(_Resource):
         second. Credits for all are needed at the start; an address listed twice costs once, and one
         without an answer nothing."""
         return cast(EmailValidationList, self._t.request("POST", "/v1/emails/validate/batch", body={"emails": emails}))
+
+    def share(self, email_id: str) -> SharedEmail:
+        """``POST /v1/emails/{id}/share``: a link that shows the email to anyone who has it, for 48 hours.
+        It cannot be taken back, so do not share an email with a password reset link or a code in it."""
+        return cast(SharedEmail, self._t.request("POST", f"/v1/emails/{_id(email_id)}/share"))
 
     def export_csv(
         self,
@@ -1246,3 +1252,22 @@ class Workspaces(_Resource):
     def usage(self) -> WorkspaceUsage:
         """``GET /v1/workspaces/usage``: domains, members and the request rate against the workspace's limits."""
         return cast(WorkspaceUsage, self._t.request("GET", "/v1/workspaces/usage"))
+
+    def list_audit_log(
+        self,
+        *,
+        type: Optional[str] = None,
+        actor: Optional[str] = None,
+        days: Optional[int] = None,
+        from_: Optional[str] = None,
+        to: Optional[str] = None,
+        tz: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListPage:
+        """``GET /v1/workspaces/audit-log``: who changed what, and who signed in (``AuditLogEntry``), newest
+        first; kept for a year. ``type`` is the part of the action before the dot, ``actor`` a user ID or
+        ``api``. Needs a key with the scope ``custom`` and the permission ``audit_log: read``, which an
+        Owner or Admin makes in the dashboard."""
+        query = {"type": type, "actor": actor, "days": days, "from": from_, "to": to, "tz": tz, "limit": limit, "offset": offset}
+        return cast(ListPage, self._t.request("GET", "/v1/workspaces/audit-log", query=query))

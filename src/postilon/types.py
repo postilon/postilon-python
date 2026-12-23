@@ -508,6 +508,13 @@ class EmailValidation(TypedDict):
     """40, or 0 with a test key or when the address was not looked up."""
 
 
+class SharedEmail(TypedDict):
+    url: str
+    """The page that shows the email. Links in the email do not work there."""
+    expires_at: str
+    """When the link stops working, 48 hours after it was made."""
+
+
 class EmailValidationList(TypedDict):
     data: List[EmailValidation]
     """In the order of the request. An address without an answer has the ``result`` ``unknown`` and the
@@ -882,6 +889,8 @@ WebhookEventType = Literal[
     "domain.deleted",
     "suppression.added",
     "suppression.removed",
+    "credits.low",
+    "quota.low",
     "inbox.created",
     "inbox.updated",
     "inbox.deleted",
@@ -964,7 +973,8 @@ class WebhookEvent(TypedDict):
     event carries ``email_id``, ``recipient``, ``status`` and ``stream``; ``email.received`` carries the
     received email (``inbound_id``, ``text``, ``html``, ``attachments``, ``auth``, ``spam`` …);
     ``contact.*``, ``domain.*`` and ``suppression.*`` carry the ``Contact``, ``Domain`` or ``Suppression``
-    (as it was, for a deletion); an ``inbox.*`` event carries an ``InboxEventData``."""
+    (as it was, for a deletion); ``credits.low`` carries ``credit_balance`` and ``auto_recharge_limited``;
+    ``quota.low`` the ``plan``, its ``emails``, ``used``, ``resets_at`` and ``credit_balance``; an ``inbox.*`` event carries an ``InboxEventData``."""
 
     id: str
     type: str
@@ -1161,6 +1171,25 @@ ApiKeyAccess = Literal["read", "write"]
 """``write`` includes ``read``."""
 
 
+class AuditLogEntry(TypedDict):
+    """One change in the workspace, or one sign-in of a member."""
+
+    id: str
+    actor_type: Literal["user", "api_key", "app", "system"]
+    actor_id: str
+    actor_name: str
+    """Empty for a person who deleted their account."""
+    actor_email: str
+    """People only; otherwise empty."""
+    action: str
+    """Such as ``api_key.created``, ``domain.deleted`` or ``account.signed_in``; new ones may be added."""
+    target_id: str
+    target_name: str
+    detail: Dict[str, Any]
+    """What changed, by the action."""
+    created_at: str
+
+
 class ApiKeyPermissions(TypedDict, total=False):
     """What a key with the scope ``custom`` may do; a part that is left out is closed to it."""
 
@@ -1182,6 +1211,8 @@ class ApiKeyPermissions(TypedDict, total=False):
     analytics: ApiKeyAccess
     logs: ApiKeyAccess
     """API and SMTP logs, which hold the content of requests to every part of the API."""
+    audit_log: Literal["read"]
+    """The workspace's audit log. Only an Owner or Admin can give it, in the dashboard."""
 
 
 class ApiKey(TypedDict, total=False):
@@ -1198,6 +1229,8 @@ class ApiKey(TypedDict, total=False):
     """Set: the key sends only from this domain."""
     stream: str
     """Set: the key sends only in this stream."""
+    ip_allowlist: List[str]
+    """Set: the key works only from these IPv4 addresses and ranges, in CIDR notation."""
     last_used_at: str
     expires_at: str
     paused_at: str
@@ -1224,6 +1257,8 @@ class CreateApiKeyParams(_CreateApiKeyRequired, total=False):
     """The key can only send from this domain."""
     stream: str
     """The key sends in this stream, and only in it."""
+    ip_allowlist: List[str]
+    """The key works only from these IPv4 addresses or CIDR ranges, at most 50."""
 
 
 class CreateApiKeyResponse(TypedDict):

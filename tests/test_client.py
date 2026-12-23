@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.16.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.17.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -165,6 +165,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.domains.delete("dom_1"), "DELETE", "/v1/domains/dom_1", None),
             (lambda: c.emails.validate("bob@acme.com"), "POST", "/v1/emails/validate", {"email": "bob@acme.com"}),
             (lambda: c.emails.validate_batch(["bob@acme.com"]), "POST", "/v1/emails/validate/batch", {"emails": ["bob@acme.com"]}),
+            (lambda: c.emails.share("msg_1"), "POST", "/v1/emails/msg_1/share", None),
             (lambda: c.emails.list(from_="2026-12-01", to="2026-12-10", tz="UTC"), "GET", "/v1/emails?from=2026-12-01&to=2026-12-10&tz=UTC", None),
             (lambda: c.domains.get_dmarc_report("dom_1", days=7), "GET", "/v1/domains/dom_1/dmarc?days=7", None),
             (lambda: c.emails.check({"from": "a@acme.com", "subject": "Hi"}), "POST", "/v1/emails/check", {"from": "a@acme.com", "subject": "Hi"}),
@@ -225,6 +226,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.credits.get(tz="Asia/Jakarta"), "GET", "/v1/credits?tz=Asia%2FJakarta", None),
             (lambda: c.credits.list_ledger(limit=50, offset=50), "GET", "/v1/credits/ledger?limit=50&offset=50", None),
             (lambda: c.workspaces.usage(), "GET", "/v1/workspaces/usage", None),
+            (lambda: c.workspaces.list_audit_log(type="account", limit=50), "GET", "/v1/workspaces/audit-log?type=account&limit=50", None),
         ]
         for invoke, method, path, body in routes:
             with self.subTest(f"{method} {path}"):
