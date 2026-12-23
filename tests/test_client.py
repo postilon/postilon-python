@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.15.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.16.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -353,6 +353,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.automations.get("aut_1"), "GET", "/v1/automations/aut_1", None),
             (lambda: c.automations.update("aut_1", {"name": "Welcome series"}), "PATCH", "/v1/automations/aut_1", {"name": "Welcome series"}),
             (lambda: c.automations.delete("aut_1"), "DELETE", "/v1/automations/aut_1", None),
+            (lambda: c.automations.duplicate("aut_1"), "POST", "/v1/automations/aut_1/duplicate", None),
             (lambda: c.automations.activate("aut_1"), "POST", "/v1/automations/aut_1/activate", None),
             (lambda: c.automations.pause("aut_1"), "POST", "/v1/automations/aut_1/pause", None),
             (lambda: c.automations.test_step("aut_1", "upgrade", ["me@acme.com"], payload={"plan": "free"}), "POST", "/v1/automations/aut_1/steps/upgrade/test", {"to": ["me@acme.com"], "payload": {"plan": "free"}}),
@@ -396,6 +397,9 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.inboxes.get_draft("ibx_1", "drf_1"), "GET", "/v1/inboxes/ibx_1/drafts/drf_1", None),
             (lambda: c.inboxes.update_draft("ibx_1", "drf_1", {"subject": "Refund"}), "PATCH", "/v1/inboxes/ibx_1/drafts/drf_1", {"subject": "Refund"}),
             (lambda: c.inboxes.delete_draft("ibx_1", "drf_1"), "DELETE", "/v1/inboxes/ibx_1/drafts/drf_1", None),
+            (lambda: c.inboxes.send_draft("ibx_1", "drf_1", expected_updated_at="2026-12-23T08:00:00Z"), "POST", "/v1/inboxes/ibx_1/drafts/drf_1/send", {"expected_updated_at": "2026-12-23T08:00:00Z"}),
+            (lambda: c.inboxes.add_draft_attachment("ibx_1", "drf_1", "a.txt", b"hi", content_id="a"), "POST", "/v1/inboxes/ibx_1/drafts/drf_1/attachments", {"filename": "a.txt", "content": "aGk=", "content_id": "a"}),
+            (lambda: c.inboxes.delete_draft_attachment("ibx_1", "drf_1", "att_1"), "DELETE", "/v1/inboxes/ibx_1/drafts/drf_1/attachments/att_1", None),
             (lambda: c.inboxes.send_draft("ibx_1", "drf_1"), "POST", "/v1/inboxes/ibx_1/drafts/drf_1/send", None),
             (lambda: c.inboxes.add_thread_labels("ibx_1", "thr_1", ["lbl_1"]), "POST", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": ["lbl_1"]}),
             (lambda: c.inboxes.set_thread_labels("ibx_1", "thr_1", []), "PUT", "/v1/inboxes/ibx_1/threads/thr_1/labels", {"labels": []}),

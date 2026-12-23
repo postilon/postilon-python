@@ -809,9 +809,10 @@ that received the email, under its sender's name."""
 
 
 class ForwardingRule(TypedDict, total=False):
-    """Sends the emails received at an address, or at a whole inbound domain, on to other addresses.
+    """Sends the emails received at an address, or at a whole inbound domain, on to other addresses, to a
+    webhook, or both.
 
-    A rule with conditions takes only emails that meet both; one without takes those that no other
+    A rule with conditions takes only emails that meet all of them; one without takes those that no other
     rule of the recipient took."""
 
     id: str
@@ -823,7 +824,15 @@ class ForwardingRule(TypedDict, total=False):
     """The sender's name or address must contain this, in any case; empty for any sender."""
     subject_contains: str
     """The subject must contain this, in any case; empty for any subject."""
+    header_name: str
+    """Another header the email must have; empty for none."""
+    header_contains: str
+    """One of that header's values must contain this, in any case; empty for any value."""
+    regex: bool
+    """The three texts are regular expressions."""
     forward_to: List[str]
+    webhook_id: Optional[str]
+    """The webhook that gets ``email.received`` for the emails the rule takes."""
     enabled: bool
     receiving: bool
     """False when the recipient is no longer on an inbound domain."""
@@ -836,8 +845,16 @@ class UpdateForwardingRuleParams(TypedDict, total=False):
     """Only emails whose sender's name or address contains this, in any case, such as ``@stripe.com``. Up to 200 characters."""
     subject_contains: str
     """Only emails whose subject contains this, in any case. Up to 200 characters."""
+    header_name: str
+    """Only emails with this header, such as ``List-Id``."""
+    header_contains: str
+    """Only emails with this in one of that header's values, in any case. Up to 200 characters."""
+    regex: bool
+    """Read ``from_contains``, ``subject_contains`` and ``header_contains`` as regular expressions (RE2), in any case."""
     forward_to: Union[str, List[str]]
-    """One address or up to 5; each gets its own copy."""
+    """One address or up to 5; each gets its own copy. A rule needs this, a ``webhook_id``, or both."""
+    webhook_id: Optional[str]
+    """A webhook that gets ``email.received`` for the emails the rule takes, whichever events it is subscribed to."""
     enabled: bool
 
 
@@ -1781,6 +1798,8 @@ class AutomationStats(TypedDict):
     quota_exceeded: int
     exited: int
     emails: int
+    goal_reached: int
+    """Runs whose contact received the goal's event while in progress, or within 30 days of their start."""
 
 
 class Automation(TypedDict, total=False):
@@ -1793,6 +1812,8 @@ class Automation(TypedDict, total=False):
     exit_events: List[AutomationExitEvent]
     exit_condition: Optional[Dict[str, Any]]
     """Ends a contact's run early, before its next step, once the contact matches."""
+    goal: Optional[AutomationExitEvent]
+    """Counts the runs whose contact receives this event, without ending them."""
     activated_at: Optional[str]
     created_at: str
     updated_at: str
@@ -1811,6 +1832,8 @@ class UpdateAutomationParams(TypedDict, total=False):
     exit_condition: Optional[Dict[str, Any]]
     """Checked before each step: once the contact matches, its run ends as ``exited``. Fields start
     with ``contact.``, ``segment.``, ``topic.`` or ``event.``; ``None`` removes it."""
+    goal: Optional[AutomationExitEvent]
+    """The event that counts a run as having reached the goal, without ending it; ``None`` removes it."""
 
 
 class CreateAutomationParams(UpdateAutomationParams, total=False):
@@ -1875,6 +1898,8 @@ class AutomationRun(TypedDict, total=False):
     steps: List[RunStep]
     wait_events: Dict[str, Dict[str, Any]]
     """The payloads of the events its ``wait_for_event`` steps received, by event name."""
+    goal_at: Optional[str]
+    """When the contact received the automation's goal event."""
     next_run_at: Optional[str]
     started_at: str
     completed_at: Optional[str]
@@ -2113,6 +2138,16 @@ class ForwardParams(_ForwardRequired, total=False):
     """Files besides those of the message, which are always sent."""
 
 
+class DraftAttachment(TypedDict, total=False):
+    id: str
+    """``att_…``"""
+    filename: str
+    content_type: str
+    size_bytes: int
+    content_id: str
+    """Set on an inline image, which the draft's ``html`` shows as ``cid:<content_id>``."""
+
+
 class InboxDraft(TypedDict, total=False):
     """An email the inbox has not sent yet. Every member of the workspace sees it."""
 
@@ -2131,8 +2166,12 @@ class InboxDraft(TypedDict, total=False):
     subject: str
     html: str
     text: str
+    attachments: List[DraftAttachment]
+    """Without their content."""
     created_at: str
     updated_at: str
+    updated_by_email: Optional[str]
+    """The member who changed it last; ``None`` for an API key."""
 
 
 class UpdateDraftParams(TypedDict, total=False):
@@ -2146,6 +2185,9 @@ class UpdateDraftParams(TypedDict, total=False):
     text: str
     reply_all: bool
     """Only for a reply."""
+    expected_updated_at: str
+    """The draft's ``updated_at`` as you last read it: when it was changed after that, nothing is saved
+    (``409 draft_changed``)."""
 
 
 class CreateDraftParams(UpdateDraftParams, total=False):

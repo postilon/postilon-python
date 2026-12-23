@@ -29,7 +29,7 @@ from ._client import (
 from ._errors import PostilonError
 from ._signature import verify_webhook_signature
 
-__version__ = "1.15.0"
+__version__ = "1.16.0"
 
 __all__ = [
     "Postilon",

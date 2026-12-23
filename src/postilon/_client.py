@@ -1,3 +1,4 @@
+import base64
 import json
 import urllib.error
 import urllib.parse
@@ -110,7 +111,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.15.0"
+USER_AGENT = "postilon-python/1.16.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -908,6 +909,10 @@ class Automations(_Resource):
         """Deletes the automation and its runs."""
         return cast(Deleted, self._t.request("DELETE", f"/v1/automations/{_id(automation_id)}"))
 
+    def duplicate(self, automation_id: str) -> Automation:
+        """Copies the automation, without its runs, into a new draft named "<name> (copy)"."""
+        return cast(Automation, self._t.request("POST", f"/v1/automations/{_id(automation_id)}/duplicate"))
+
     def activate(self, automation_id: str) -> Automation:
         """Checks the automation and turns it on."""
         return cast(Automation, self._t.request("POST", f"/v1/automations/{_id(automation_id)}/activate"))
@@ -1117,10 +1122,30 @@ class Inboxes(_Resource):
         """Discards the draft."""
         return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}"))
 
-    def send_draft(self, inbox: str, draft_id: str) -> InboxEmailResponse:
+    def send_draft(self, inbox: str, draft_id: str, *, expected_updated_at: Optional[str] = None) -> InboxEmailResponse:
         """Sends the draft, which is then gone. Needs a live key; each recipient counts as one email. A draft is
-        sent once: sending it again returns the same email."""
-        return cast(InboxEmailResponse, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/send"))
+        sent once: sending it again returns the same email. With ``expected_updated_at``, its ``updated_at`` as you
+        last read it, a draft that was changed after that is not sent (``409 draft_changed``)."""
+        path = f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/send"
+        body = {"expected_updated_at": expected_updated_at} if expected_updated_at else None
+        return cast(InboxEmailResponse, self._t.request("POST", path, body=body))
+
+    def add_draft_attachment(
+        self, inbox: str, draft_id: str, filename: str, content: bytes, *, content_type: Optional[str] = None, content_id: Optional[str] = None
+    ) -> InboxDraft:
+        """Attaches a file, up to 20 to a draft, and returns the draft. ``content_id`` makes it an inline image
+        that the draft's ``html`` shows as ``cid:<content_id>``."""
+        body = {"filename": filename, "content": base64.b64encode(content).decode("ascii")}
+        if content_type:
+            body["content_type"] = content_type
+        if content_id:
+            body["content_id"] = content_id
+        return cast(InboxDraft, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/attachments", body=body))
+
+    def delete_draft_attachment(self, inbox: str, draft_id: str, attachment_id: str) -> InboxDraft:
+        """Removes a file (``att_…``) from the draft and returns the draft."""
+        path = f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/attachments/{_id(attachment_id)}"
+        return cast(InboxDraft, self._t.request("DELETE", path))
 
     def add_thread_labels(self, inbox: str, thread_id: str, labels: List[str]) -> ListPage:
         """Adds labels (``lbl_…``) to the thread and returns its labels."""

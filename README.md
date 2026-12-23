@@ -307,7 +307,7 @@ for thread in threads["data"]:
     postilon.inboxes.update_thread("support@reply.acme.com", thread["id"], {"folder": "archive"})
 ```
 
-`inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread, `forward` sends a message on with its attachments, and `create_draft` saves a reply or a new email that your team can change before `send_draft` (also `list_drafts`, `get_draft`, `update_draft`, `delete_draft`). `update_thread` with `assignee_email` assigns a thread to a member. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
+`inboxes.send(inbox, {"to", "subject", "html" or "text"})` starts a new thread, `forward` sends a message on with its attachments, and `create_draft` saves a reply or a new email that your team can change before `send_draft` (also `list_drafts`, `get_draft`, `update_draft`, `delete_draft`, and `add_draft_attachment(inbox, draft_id, "a.pdf", data)`). `update_thread` with `assignee_email` assigns a thread to a member. Sending from an inbox needs a live key and uses one credit per recipient. Threads also have `search_threads`, labels (`create_label`, `add_thread_labels`, `set_thread_labels`, `remove_thread_label`) and `delete_thread`, which moves a thread to the trash.
 
 ## API keys and credits
 
