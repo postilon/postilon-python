@@ -1761,6 +1761,7 @@ Broadcast = TypedDict(
         "status_reason": str,
         "ab_test": Optional[BroadcastABTest],
         "translations": List[ContentTranslation],
+        "best_time": bool,
         "scheduled_at": Optional[str],
         "sent_at": Optional[str],
         "recipients": int,
@@ -1790,12 +1791,14 @@ UpdateBroadcastParams = TypedDict(
         "design": Optional[Dict[str, Any]],
         "ab_test": Optional[BroadcastABTestParams],
         "translations": Optional[List[ContentTranslation]],
+        "best_time": bool,
     },
     total=False,
 )
 """Fields left out keep their value. ``design`` belongs to the dashboard's visual editor;
 ``ab_test`` replaces the whole A/B test, and ``None`` removes it. ``translations`` are up to 20 other
-languages, all of them at once, and ``None`` removes them; not together with ``ab_test``."""
+languages, all of them at once, and ``None`` removes them; not together with ``ab_test``. ``best_time`` sends each contact's email at
+the hour they usually open email, within 24 hours of the start; not together with ``ab_test``."""
 
 
 class CreateBroadcastParams(UpdateBroadcastParams, total=False):
