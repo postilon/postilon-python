@@ -36,7 +36,7 @@ The client also covers `emails.send_batch`, `get`, `list`, `update` (reschedule)
 
 ## Batch
 
-`emails.send_batch` sends up to 100 emails, by default all or nothing. As in Resend, give a list of emails, each with every field of `send` except `attachments`:
+`emails.send_batch` sends up to 1,000 emails, by default all or nothing. As in Resend, give a list of emails, each with every field of `send` except `attachments`:
 
 ```python
 result = postilon.emails.send_batch([
@@ -100,7 +100,7 @@ Without `stream`, an email goes in the API key's stream, or else in `transaction
 
 ## Test keys
 
-`ps_test_…` keys are for development: emails are accepted, rendered and reported like real ones, but nothing is delivered and no credits are used, and any `from` address works. `ps_live_…` keys send real mail from a [verified domain](https://postilon.com/docs/domains). The SDK treats both the same.
+`ps_test_…` keys are for development: emails are accepted, rendered and reported like real ones, but nothing is delivered and nothing counts toward your plan, and any `from` address works. `ps_live_…` keys send real mail from a [verified domain](https://postilon.com/docs/domains). The SDK treats both the same.
 
 ## Idempotency
 
@@ -324,7 +324,7 @@ postilon.api_keys.revoke(created["api_key"]["id"])  # stops it for good
 
 `create` also takes `environment` (`live` or `test`), `expires_in_days` and `domain_id`, which lets the key send only from that domain. With the scope `custom`, `permissions` such as `{"emails": "write", "domains": "read"}` open only those [parts of the API](https://postilon.com/docs/api#key-permissions). A key cannot create one that may do more than itself (`403 insufficient_scope`).
 
-`postilon.credits.get()` returns the `credit_balance`, the `next_expiry` and `live_sent_24h`; `credits.list_ledger(limit=…, offset=…)` lists every change of the balance, newest first. Credits are bought in the dashboard. `postilon.workspaces.usage()` returns the domains and members against the workspace's limits, and `emails.export_csv()` every email of the workspace as CSV text.
+`postilon.credits.get()` returns the `plan` with its `emails` and `used` this month, the `credit_balance` for emails beyond it, the `next_expiry` and `live_sent_24h`; `credits.list_ledger(limit=…, offset=…)` lists every change of the balance, newest first. Plans and credits are bought in the dashboard. `postilon.workspaces.usage()` returns the domains and members against the workspace's limits, and `emails.export_csv()` every email of the workspace as CSV text.
 
 ## License
 

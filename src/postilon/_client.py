@@ -44,6 +44,7 @@ from .types import (
     CheckEmailParams,
     Email,
     EmailCheck,
+    EmailValidation,
     FileObject,
     Folder,
     CreateForwardingRuleParams,
@@ -107,7 +108,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.12.0"
+USER_AGENT = "postilon-python/1.13.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -240,7 +241,7 @@ class Emails(_Resource):
         idempotency_key: Optional[str] = None,
         batch_validation: Optional[Literal["strict", "permissive"]] = None,
     ) -> SendBatchResponse:
-        """``POST /v1/emails/batch``: up to 100 emails. Either a list of whole emails, each with its own
+        """``POST /v1/emails/batch``: up to 1,000 emails. Either a list of whole emails, each with its own
         ``from``, ``to``, content and ``scheduled_at`` (as Resend's batch send, without ``attachments``),
         or shared content with a ``batch`` of recipients. One email that cannot be sent refuses the whole
         batch; with ``batch_validation="permissive"`` it is left out and listed in the response's
@@ -302,6 +303,12 @@ class Emails(_Resource):
         """``POST /v1/emails/check``: looks for problems in an email without sending it, and opens its
         links. At most 20 a minute."""
         return cast(EmailCheck, self._t.request("POST", "/v1/emails/check", body=params))
+
+    def validate(self, email: str) -> EmailValidation:
+        """``POST /v1/emails/validate``: whether mail to an address is likely to arrive, without
+        sending any. 40 credits per address, for workspaces with a paid plan; at most
+        10 a second."""
+        return cast(EmailValidation, self._t.request("POST", "/v1/emails/validate", body={"email": email}))
 
     def export_csv(
         self,
@@ -510,7 +517,7 @@ class Inbound(_Resource):
 
     def forward(self, inbound_id: str, params: ForwardInboundParams, *, idempotency_key: Optional[str] = None) -> SendEmailResponse:
         """Sends the email on to other addresses, with its attachments; answers go to its sender.
-        Needs a live key; one credit per recipient."""
+        Needs a live key; each recipient counts as one email."""
         path = f"/v1/inbound/{_id(inbound_id)}/forward"
         return cast(SendEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
 
@@ -967,7 +974,7 @@ class Inboxes(_Resource):
 
     def send(self, inbox: str, params: InboxEmailParams, *, idempotency_key: Optional[str] = None) -> InboxEmailResponse:
         """``POST /v1/inboxes/{inbox}/emails``: a new email from the inbox, starting a thread. Needs a
-        live key; one credit per recipient."""
+        live key; each recipient counts as one email."""
         path = f"/v1/inboxes/{_id(inbox)}/emails"
         return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
 
@@ -1044,7 +1051,7 @@ class Inboxes(_Resource):
     def reply(
         self, inbox: str, thread_id: str, email_id: str, params: ReplyParams, *, idempotency_key: Optional[str] = None
     ) -> InboxEmailResponse:
-        """Answers a message in the thread, from the inbox's address. Needs a live key; one credit per recipient."""
+        """Answers a message in the thread, from the inbox's address. Needs a live key; each recipient counts as one email."""
         path = f"/v1/inboxes/{_id(inbox)}/threads/{_id(thread_id)}/emails/{_id(email_id)}/reply"
         return cast(InboxEmailResponse, self._t.request("POST", path, body=params, idempotency_key=idempotency_key))
 
@@ -1080,7 +1087,7 @@ class Inboxes(_Resource):
         return cast(InboxDeleted, self._t.request("DELETE", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}"))
 
     def send_draft(self, inbox: str, draft_id: str) -> InboxEmailResponse:
-        """Sends the draft, which is then gone. Needs a live key; one credit per recipient. A draft is
+        """Sends the draft, which is then gone. Needs a live key; each recipient counts as one email. A draft is
         sent once: sending it again returns the same email."""
         return cast(InboxEmailResponse, self._t.request("POST", f"/v1/inboxes/{_id(inbox)}/drafts/{_id(draft_id)}/send"))
 

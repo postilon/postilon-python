@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.12.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.13.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -163,6 +163,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.domains.verify("dom_1"), "POST", "/v1/domains/dom_1/verify", None),
             (lambda: c.domains.update("dom_1", {"inbound_domain": "reply.acme.com"}), "PATCH", "/v1/domains/dom_1", {"inbound_domain": "reply.acme.com"}),
             (lambda: c.domains.delete("dom_1"), "DELETE", "/v1/domains/dom_1", None),
+            (lambda: c.emails.validate("bob@acme.com"), "POST", "/v1/emails/validate", {"email": "bob@acme.com"}),
             (lambda: c.emails.check({"from": "a@acme.com", "subject": "Hi"}), "POST", "/v1/emails/check", {"from": "a@acme.com", "subject": "Hi"}),
             (lambda: c.templates.create({"name": "Welcome"}), "POST", "/v1/templates", {"name": "Welcome"}),
             (lambda: c.templates.create({"name": "Reset", "alias": "reset-password"}), "POST", "/v1/templates", {"name": "Reset", "alias": "reset-password"}),

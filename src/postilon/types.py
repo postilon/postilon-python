@@ -198,7 +198,7 @@ _SendBatchRequired = TypedDict("_SendBatchRequired", {"from": str, "batch": List
 
 
 class SendBatchParams(_SendBatchRequired, total=False):
-    """``batch`` holds 1 to 100 emails, each with its own recipient, variables and optional
+    """``batch`` holds 1 to 1,000 emails, each with its own recipient, variables and optional
     ``scheduled_at``, all sent in one ``stream``."""
 
     reply_to: Union[str, List[str]]
@@ -434,6 +434,38 @@ class EmailCheck(TypedDict):
     links: List[CheckedLink]
 
 
+Confidence = Literal["low", "medium", "high", ""]
+
+
+class AddressChecks(TypedDict):
+    """How sure Postilon is that each is true of an address; empty without an answer."""
+
+    syntax: Confidence
+    """It is written as an address."""
+    dns: Confidence
+    """The domain can receive email."""
+    mailbox: Confidence
+    """The mailbox exists."""
+    disposable: Confidence
+    """It is a temporary address."""
+    role: Confidence
+    """It belongs to a role, such as info@, not a person."""
+    random: Confidence
+    """It looks like random text."""
+
+
+class EmailValidation(TypedDict):
+    email: str
+    result: Literal["deliverable", "risky", "undeliverable"]
+    reason: Optional[str]
+    """Why it is not deliverable: ``invalid_syntax``, ``no_mail_server``, ``mailbox_not_found``,
+    ``disposable``, ``random``, ``role_address`` or ``low_confidence``; new ones may be added."""
+    checks: Optional[AddressChecks]
+    """``None`` when the address was not looked up."""
+    credits_used: int
+    """40, or 0 with a test key or when the address was not looked up."""
+
+
 class TemplateVariable(TypedDict):
     """A variable a template declares. A send that leaves it out, or sends it empty, gets
     ``fallback_value``; one without a fallback must be given (``422 missing_template_variable``),
@@ -663,6 +695,10 @@ class InboundAttachment(TypedDict, total=False):
     """Bytes."""
     content_id: str
     """Set for an inline image the HTML shows as ``cid:<content_id>``."""
+    download_url: str
+    """Downloads the file without an API key until ``expires_at``, 72 hours after the event or the answer.
+    In webhook events and ``inbound.get``; absent when the email is marked as spam."""
+    expires_at: str
 
 
 InboundEmail = TypedDict(
@@ -1044,7 +1080,7 @@ percent of emails sent, and ``open_rate`` and ``click_rate`` of emails delivered
 class WorkspaceUsage(TypedDict):
     domains: int
     domains_limit: int
-    """3 until the first top-up; ``-1`` for no limit."""
+    """How many domains the plan allows; ``-1`` for no limit."""
     api_rate_limit: int
     """Requests per second the workspace may make."""
     members: int
@@ -1144,14 +1180,34 @@ class MonthUsage(TypedDict):
     credits: int
 
 
+class Plan(TypedDict):
+    """The workspace's monthly plan. Its emails are used before credits."""
+
+    id: str
+    """``free``, or a paid plan such as ``pro_30k``."""
+    next: str
+    """A smaller plan that starts at ``resets_at``, or an empty string."""
+    ends_at: Optional[str]
+    """When a canceled plan ends, or ``None``."""
+    emails: int
+    """The plan's emails this month: one per recipient, and one more for each MB of attachments above the first."""
+    used: int
+    resets_at: Optional[str]
+    """When the next month starts, ``None`` without emails. Unused emails do not carry over."""
+    unpaid_since: Optional[str]
+    """Since when the renewal could not be charged, or ``None``. The emails stop 3 days later."""
+
+
 class Credits(TypedDict):
+    plan: Plan
     credit_balance: int
+    """Credits for emails beyond the plan's."""
     next_expiry: Optional[CreditExpiry]
     """The next unused credits to expire (credits last 90 days), or ``None``."""
     live_sent_24h: int
     """Live recipients sent in the last 24 hours."""
     monthly_usage: List[MonthUsage]
-    """Credits used per month, the last 12 months with any use, newest first."""
+    """Emails used per month, the plan's and credits, the last 12 months with any use, newest first."""
 
 
 class CreditLedgerEntry(TypedDict, total=False):
@@ -1675,6 +1731,8 @@ class Automation(TypedDict, total=False):
     trigger: AutomationTrigger
     steps: List[AutomationStep]
     exit_events: List[AutomationExitEvent]
+    exit_condition: Optional[Dict[str, Any]]
+    """Ends a contact's run early, before its next step, once the contact matches."""
     activated_at: Optional[str]
     created_at: str
     updated_at: str
@@ -1690,6 +1748,9 @@ class UpdateAutomationParams(TypedDict, total=False):
     steps: List[AutomationStep]
     exit_events: List[AutomationExitEvent]
     """At most 5; ``[]`` removes them."""
+    exit_condition: Optional[Dict[str, Any]]
+    """Checked before each step: once the contact matches, its run ends as ``exited``. Fields start
+    with ``contact.``, ``segment.``, ``topic.`` or ``event.``; ``None`` removes it."""
 
 
 class CreateAutomationParams(UpdateAutomationParams, total=False):
@@ -1745,8 +1806,8 @@ class AutomationRun(TypedDict, total=False):
     email: str
     status: RunStatus
     status_reason: str
-    """Such as ``contact_deleted``, ``skip_repeats``, ``exit_event``, ``marketing_limit_reached``,
-    ``card_required`` or ``internal_error``."""
+    """Such as ``contact_deleted``, ``skip_repeats``, ``exit_event``, ``exit_condition``,
+    ``marketing_limit_reached``, ``card_required`` or ``internal_error``."""
     exit_event: str
     """The exit event that ended an ``exited`` run."""
     current_step: str
@@ -1915,6 +1976,10 @@ class InboxAttachment(TypedDict, total=False):
     filename: str
     content_type: str
     size: int
+    download_url: str
+    """Downloads the file without an API key until ``expires_at``, 72 hours after the event or the answer.
+    Only of a received file, in webhook events."""
+    expires_at: str
 
 
 InboxMessage = TypedDict(
