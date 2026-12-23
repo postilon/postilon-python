@@ -925,6 +925,8 @@ class Webhook(TypedDict, total=False):
     is_active: bool
     batch: bool
     """Events are collected for a few seconds and sent as a list of up to 100 in one request."""
+    header_names: List[str]
+    """The names of the headers you add to its requests, sorted. Their values are not shown again."""
     failing_since: str
     """When the endpoint's current run of failed deliveries began; absent after a ``2xx``.
     Postilon turns it off after three days."""
@@ -944,6 +946,8 @@ class CreateWebhookParams(_CreateWebhookRequired, total=False):
     """Leave out to receive every type there is now; ``["*"]`` also gets those added later."""
     batch: bool
     """``True`` collects events for up to 5 seconds and posts a list of up to 100 events in one request."""
+    headers: Dict[str, str]
+    """Up to 10 headers for every request to the endpoint, such as ``{"DD-API-KEY": "…"}``. Kept encrypted."""
 
 
 class UpdateWebhookParams(TypedDict, total=False):
@@ -952,6 +956,9 @@ class UpdateWebhookParams(TypedDict, total=False):
     subscribed_events: List[SubscribedEvent]
     is_active: bool
     batch: bool
+    headers: Dict[str, Optional[str]]
+    """Headers to add or replace, by name; ``None`` removes one. The others stay. A ``url`` with
+    another host needs every value again."""
 
 
 class WebhookDelivery(TypedDict, total=False):
