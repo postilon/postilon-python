@@ -1561,6 +1561,9 @@ class FormConfirmation(_FormConfirmationFrom, total=False):
     """The email that asks someone to confirm their signup, and what the form says meanwhile. ``from``
     is an address on a verified domain."""
 
+    template_id: str
+    """A published template, by ID or alias, to send instead of the texts below; it has the link as
+    ``{{confirm_url}}``."""
     subject: str
     text: str
     button_label: str
@@ -1581,6 +1584,8 @@ class _FormFields(TypedDict, total=False):
     topic_ids: List[str]
     double_opt_in: bool
     """Defaults to ``True``, which needs ``confirmation["from"]`` while the form is active."""
+    check_addresses: bool
+    """Refuse temporary addresses, and domains that cannot receive email. Defaults to ``True``."""
     confirmation: FormConfirmation
 
 
@@ -1612,6 +1617,7 @@ class Form(TypedDict, total=False):
     segment_ids: List[str]
     topic_ids: List[str]
     double_opt_in: bool
+    check_addresses: bool
     confirmation: FormConfirmation
     url: str
     """The form's page, which also takes its signups."""
