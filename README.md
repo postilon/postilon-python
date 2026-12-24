@@ -148,6 +148,19 @@ while True:
     offset += page["count"]
 ```
 
+To copy the events of all emails into a warehouse, go on from the last cursor on each run ([guide](https://postilon.com/docs/log-tools#a-warehouse)):
+
+```python
+after = load_cursor()  # None the first time
+while True:
+    page = postilon.emails.list_events(after=after, limit=1000)
+    store(page["data"])
+    after = page["next_cursor"]
+    save_cursor(after)
+    if not page["has_more"]:
+        break
+```
+
 ## Verify webhooks
 
 Each webhook request carries `X-Postilon-Signature: t=<unix>,v1=<hex>`. Verify it against the **raw** body, before any JSON parsing, with the endpoint's signing secret (`whsec_…`, returned when the endpoint is created). Signatures older than 5 minutes are refused; change that with `tolerance_seconds=`.

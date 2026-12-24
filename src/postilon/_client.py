@@ -45,6 +45,7 @@ from .types import (
     DomainVerification,
     CheckEmailParams,
     Email,
+    EmailEventPage,
     EmailCheck,
     EmailValidation,
     EmailValidationList,
@@ -112,7 +113,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.22.0"
+USER_AGENT = "postilon-python/1.23.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -260,6 +261,21 @@ class Emails(_Resource):
     def get(self, email_id: str) -> Email:
         """``GET /v1/emails/{id}``, with its events."""
         return cast(Email, self._t.request("GET", f"/v1/emails/{_id(email_id)}"))
+
+    def list_events(
+        self,
+        *,
+        after: Optional[str] = None,
+        type: Optional[str] = None,
+        since: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> EmailEventPage:
+        """``GET /v1/emails/events``: the events of all emails, oldest first, for copying them into a
+        warehouse. Each call goes on from the last one's ``next_cursor``, passed as ``after``. ``type``
+        keeps these types, separated by commas; ``since`` keeps events that happened at this time
+        (RFC 3339) or later. An event is listed about a minute after it was recorded."""
+        query: Query = {"after": after, "type": type, "since": since, "limit": limit}
+        return cast(EmailEventPage, self._t.request("GET", "/v1/emails/events", query=query))
 
     def list(
         self,

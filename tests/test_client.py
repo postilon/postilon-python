@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.22.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.23.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -128,6 +128,12 @@ class ClientTest(unittest.TestCase):
 
         self.client.emails.export_csv(status="bounced", tag="category:receipt", template_id="tmpl_1")
         self.assertEqual(self.api.calls[1]["query"], {"status": "bounced", "tag": "category:receipt", "template_id": "tmpl_1"})
+
+    def test_list_events(self) -> None:
+        self.client.emails.list_events(after="cur_1", type="email.delivered,email.bounced", limit=1000)
+        [call] = self.api.calls
+        self.assertEqual((call["method"], call["raw_path"].split("?")[0]), ("GET", "/v1/emails/events"))
+        self.assertEqual(call["query"], {"after": "cur_1", "type": "email.delivered,email.bounced", "limit": "1000"})
 
     def test_omits_unset_query_parameters(self) -> None:
         self.client.webhooks.list_deliveries(limit=10)

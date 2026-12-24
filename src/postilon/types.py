@@ -10,6 +10,15 @@ from typing import Any, Dict, List, Literal, Mapping, Optional, TypedDict, Union
 # Lists
 
 
+class EmailEventPage(TypedDict):
+    """A page of email events, oldest first."""
+
+    object: Literal["list"]
+    data: List[Dict[str, Any]]  # the same objects as a webhook gets, but data.status is the email's status now
+    has_more: bool
+    next_cursor: Optional[str]  # pass it as after next time, also when has_more is false; None when no event was found yet
+
+
 class ListPage(TypedDict):
     """One page of a list. Ask for the next with ``offset + count`` while ``has_more`` is true."""
 
