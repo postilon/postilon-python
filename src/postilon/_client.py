@@ -101,6 +101,7 @@ from .types import (
     UpdateDraftParams,
     UpdateInboxParams,
     UpdateLabelParams,
+    UpdateMarketingSettingsParams,
     UpdateStreamParams,
     UpdateTemplateParams,
     UpdateThreadParams,
@@ -115,7 +116,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.24.0"
+USER_AGENT = "postilon-python/1.25.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -859,8 +860,9 @@ class Marketing(_Resource):
     def get_settings(self) -> MarketingSettings:
         return cast(MarketingSettings, self._t.request("GET", "/v1/marketing/settings"))
 
-    def update_settings(self, params: MarketingSettings) -> MarketingSettings:
-        """``PUT /v1/marketing/settings``: the postal address every broadcast shows."""
+    def update_settings(self, params: UpdateMarketingSettingsParams) -> MarketingSettings:
+        """``PUT /v1/marketing/settings``: the postal address every broadcast shows, and how many marketing
+        emails a contact gets."""
         return cast(MarketingSettings, self._t.request("PUT", "/v1/marketing/settings", body=params))
 
 

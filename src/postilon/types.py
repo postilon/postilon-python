@@ -465,11 +465,34 @@ class CheckEmailParams(_CheckEmailFrom, total=False):
     text: str
 
 
-class EmailIssue(TypedDict):
+class _EmailIssue(TypedDict):
     code: str
     """Such as ``broken_link`` or ``missing_text``; new ones may be added."""
     severity: Literal["error", "warning"]
     message: str
+
+
+class EmailIssue(_EmailIssue, total=False):
+    clients: List[str]
+    """With ``limited_support``: the email apps that do not support it, such as ``Outlook for Windows (classic)``."""
+
+
+class SpamRule(TypedDict):
+    name: str
+    """SpamAssassin's name for it, such as ``SUBJ_ALL_CAPS``."""
+    score: float
+    description: str
+
+
+class SpamScore(TypedDict):
+    """SpamAssassin's opinion of an email's content; it knows nothing of the sender's reputation."""
+
+    score: float
+    """Lower is better."""
+    threshold: float
+    """The score from which SpamAssassin calls an email spam, 5."""
+    rules: List[SpamRule]
+    """What raises the score, the most first."""
 
 
 class CheckedLink(TypedDict):
@@ -485,6 +508,8 @@ class EmailCheck(TypedDict):
     """No issue is an ``error``."""
     issues: List[EmailIssue]
     links: List[CheckedLink]
+    spam: Optional[SpamScore]
+    """How much the content looks like spam; ``None`` for an email over 500 KB, and when no score could be had."""
 
 
 Confidence = Literal["low", "medium", "high", ""]
@@ -1747,9 +1772,27 @@ class MarketingUsage(TypedDict, total=False):
     """Whether broadcasts can be sent at all."""
 
 
+class ContactLimit(TypedDict):
+    """At most ``emails`` marketing emails to a contact within ``days`` days."""
+
+    emails: int
+    """1 to 100."""
+    days: int
+    """1 to 30."""
+
+
 class MarketingSettings(TypedDict):
     postal_address: str
     """The postal address every broadcast shows; at most 300 characters."""
+    contact_limit: Optional[ContactLimit]
+    """The most marketing emails, of all broadcasts and automations together, a contact gets; ``None`` for no limit."""
+
+
+class UpdateMarketingSettingsParams(TypedDict, total=False):
+    """A setting left out stays as it is."""
+
+    postal_address: str
+    contact_limit: Optional[ContactLimit]
 
 
 # Broadcasts
@@ -1769,6 +1812,8 @@ class BroadcastStats(TypedDict):
     unsubscribed: int
     failed: int
     canceled: int
+    limited: int
+    """Not sent, because the contact had already got as many marketing emails as ``contact_limit`` allows."""
 
 
 ABVersionLetter = Literal["a", "b", "c", "d"]

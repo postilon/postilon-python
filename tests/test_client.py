@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.24.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.25.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -342,6 +342,7 @@ class MarketingTest(unittest.TestCase):
             (lambda: c.marketing.usage(), "GET", "/v1/marketing/usage", None),
             (lambda: c.marketing.get_settings(), "GET", "/v1/marketing/settings", None),
             (lambda: c.marketing.update_settings({"postal_address": "Acme, Jakarta"}), "PUT", "/v1/marketing/settings", {"postal_address": "Acme, Jakarta"}),
+            (lambda: c.marketing.update_settings({"contact_limit": None}), "PUT", "/v1/marketing/settings", {"contact_limit": None}),
             # Broadcasts
             (lambda: c.broadcasts.create({"name": "News", "from": "news@acme.com", "segment_id": "seg_1", "send": True, "scheduled_at": "2026-12-24T09:00:00+07:00"}), "POST", "/v1/broadcasts", {"name": "News", "from": "news@acme.com", "segment_id": "seg_1", "send": True, "scheduled_at": "2026-12-24T09:00:00+07:00"}),
             (lambda: c.broadcasts.list(limit=10), "GET", "/v1/broadcasts?limit=10", None),
