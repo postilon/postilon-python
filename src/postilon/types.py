@@ -1554,6 +1554,14 @@ class FormField(_FormFieldRequired, total=False):
     required: bool
 
 
+class FormTurnstile(TypedDict, total=False):
+    """Your own Cloudflare Turnstile widget, as the form's captcha. An empty ``site_key`` turns it off."""
+
+    site_key: str
+    secret_key: str
+    """Only sent, never returned."""
+
+
 _FormConfirmationFrom = TypedDict("_FormConfirmationFrom", {"from": str}, total=False)
 
 
@@ -1586,6 +1594,9 @@ class _FormFields(TypedDict, total=False):
     """Defaults to ``True``, which needs ``confirmation["from"]`` while the form is active."""
     check_addresses: bool
     """Refuse temporary addresses, and domains that cannot receive email. Defaults to ``True``."""
+    turnstile: FormTurnstile
+    domain: str
+    """A domain of yours with an active tracking subdomain, to show the form there. Empty for Postilon's address."""
     confirmation: FormConfirmation
 
 
@@ -1618,6 +1629,9 @@ class Form(TypedDict, total=False):
     topic_ids: List[str]
     double_opt_in: bool
     check_addresses: bool
+    turnstile: FormTurnstile
+    domain: str
+    """The domain whose tracking subdomain the form is on; empty for Postilon's address."""
     confirmation: FormConfirmation
     url: str
     """The form's page, which also takes its signups."""

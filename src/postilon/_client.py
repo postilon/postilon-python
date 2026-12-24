@@ -112,7 +112,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.21.0"
+USER_AGENT = "postilon-python/1.22.0"
 
 Query = Dict[str, Union[str, int, None]]
 
