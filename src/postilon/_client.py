@@ -34,6 +34,7 @@ from .types import (
     CreateSuppressionParams,
     CreateTemplateParams,
     CreateFormParams,
+    CreateEditorSessionParams,
     CreateTopicParams,
     CreateWebhookParams,
     Credits as CreditsResult,
@@ -83,6 +84,7 @@ from .types import (
     SendEventResponse,
     Stream,
     Suppression,
+    EditorSession,
     Template,
     TemplateVersion,
     Form,
@@ -113,7 +115,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.23.0"
+USER_AGENT = "postilon-python/1.24.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -472,6 +474,15 @@ class Templates(_Resource):
     def restore_version(self, template_id: str, version: int) -> Template:
         """Copies a version into the draft, replacing it; emails use it once the draft is published."""
         return cast(Template, self._t.request("POST", f"/v1/templates/{_id(template_id)}/versions/{int(version)}/restore"))
+
+    def create_editor_session(self, template_id: str, params: CreateEditorSessionParams) -> EditorSession:
+        """Lets one of your own customers edit this template inside your product: show the answer's
+        ``url`` in an iframe. Call it from your server, for the person who is signed in there."""
+        return cast(EditorSession, self._t.request("POST", f"/v1/templates/{_id(template_id)}/editor-sessions", body=params))
+
+    def delete_editor_session(self, template_id: str, session_id: str) -> Deleted:
+        """Ends an editor session at once."""
+        return cast(Deleted, self._t.request("DELETE", f"/v1/templates/{_id(template_id)}/editor-sessions/{_id(session_id)}"))
 
     def delete(self, template_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/templates/{_id(template_id)}"))

@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.23.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.24.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -190,6 +190,8 @@ class ClientTest(unittest.TestCase):
             (lambda: c.templates.duplicate("tmpl_1"), "POST", "/v1/templates/tmpl_1/duplicate", None),
             (lambda: c.templates.list_versions("tmpl_1", limit=5), "GET", "/v1/templates/tmpl_1/versions?limit=5", None),
             (lambda: c.templates.get_version("tmpl_1", 2), "GET", "/v1/templates/tmpl_1/versions/2", None),
+            (lambda: c.templates.create_editor_session("tmpl_1", {"origins": ["https://a.com"]}), "POST", "/v1/templates/tmpl_1/editor-sessions", {"origins": ["https://a.com"]}),
+            (lambda: c.templates.delete_editor_session("tmpl_1", "eds_1"), "DELETE", "/v1/templates/tmpl_1/editor-sessions/eds_1", None),
             (lambda: c.templates.restore_version("tmpl_1", 2), "POST", "/v1/templates/tmpl_1/versions/2/restore", None),
             (lambda: c.templates.delete("tmpl_1"), "DELETE", "/v1/templates/tmpl_1", None),
             (lambda: c.files.upload({"filename": "a.pdf", "content": "JVBERi0="}), "POST", "/v1/files", {"filename": "a.pdf", "content": "JVBERi0="}),

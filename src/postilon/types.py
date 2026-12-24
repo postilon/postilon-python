@@ -571,6 +571,37 @@ class TemplateTranslation(_TranslationLanguage, total=False):
     design: Optional[Dict[str, Any]]
 
 
+class _CreateEditorSessionRequired(TypedDict):
+    origins: List[str]
+    """The sites that may show the editor, 1 to 10, such as ``https://app.acme.com``;
+    ``http://localhost:3000`` works too."""
+
+
+class CreateEditorSessionParams(_CreateEditorSessionRequired, total=False):
+    customer: str
+    """Your own ID or name for whoever edits, up to 100 characters. Their uploaded images are shown
+    only to the same customer, and the audit log names them. The template's ID when left out."""
+    can_publish: bool
+    """Let them publish. Without it they save drafts, which you publish with ``templates.publish``."""
+    expires_in: int
+    """Seconds until the session ends, 300 to 43200 (12 hours); an hour when left out."""
+
+
+class EditorSession(TypedDict, total=False):
+    """Lets someone without a Postilon account edit one template."""
+
+    id: str
+    template_id: str
+    origins: List[str]
+    customer: str
+    can_publish: bool
+    expires_at: str
+    created_at: str
+    url: str
+    """The address for the iframe. It holds the session's token and is shown only here: give it to
+    nobody but the person who edits."""
+
+
 class TemplateVersion(TypedDict, total=False):
     """A version a template was published in; the highest is the one emails use. ``list_versions``
     leaves out ``html_template``, ``text_template``, ``variables``, ``design``, ``translations`` and
@@ -1194,7 +1225,8 @@ class AuditLogEntry(TypedDict):
     """One change in the workspace, or one sign-in of a member."""
 
     id: str
-    actor_type: Literal["user", "api_key", "app", "system"]
+    actor_type: Literal["user", "api_key", "app", "editor", "system"]
+    """``editor`` is someone in the embedded template editor; ``actor_name`` is then the session's ``customer``."""
     actor_id: str
     actor_name: str
     """Empty for a person who deleted their account."""
@@ -1587,6 +1619,45 @@ class FormConfirmation(_FormConfirmationFrom, total=False):
     pending_message: str
 
 
+class FormPageItem(TypedDict, total=False):
+    """One entry of a ``features`` or ``faq`` section."""
+
+    title: str
+    text: str
+
+
+class FormPageSection(TypedDict, total=False):
+    """A part of a landing page, below the form. Texts are plain, never HTML."""
+
+    type: Literal["text", "image", "features", "faq", "quote"]
+    title: str
+    """Of a ``quote``, who said it."""
+    text: str
+    """Of an ``image``, what it shows."""
+    image_url: str
+    items: List[FormPageItem]
+    """Only for ``features`` and ``faq``; at most 20."""
+
+
+class FormPageLink(TypedDict):
+    label: str
+    url: str
+
+
+class FormPage(TypedDict, total=False):
+    """What surrounds the form on its page: a landing page once it has an image or a section."""
+
+    image_url: str
+    """Shown next to the form, and in link previews."""
+    sections: List[FormPageSection]
+    """At most 20; replaced whole."""
+    links: List[FormPageLink]
+    """At the foot of the page, at most 10; replaced whole."""
+    meta_description: str
+    indexed: bool
+    """Whether search engines may show the page; only on your own domain."""
+
+
 class _FormFields(TypedDict, total=False):
     status: Literal["active", "paused"]
     title: str
@@ -1607,6 +1678,7 @@ class _FormFields(TypedDict, total=False):
     domain: str
     """A domain of yours with an active tracking subdomain, to show the form there. Empty for Postilon's address."""
     confirmation: FormConfirmation
+    page: FormPage
 
 
 class UpdateFormParams(_FormFields, total=False):
@@ -1642,6 +1714,7 @@ class Form(TypedDict, total=False):
     domain: str
     """The domain whose tracking subdomain the form is on; empty for Postilon's address."""
     confirmation: FormConfirmation
+    page: FormPage
     url: str
     """The form's page, which also takes its signups."""
     signups: int

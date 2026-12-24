@@ -229,6 +229,17 @@ postilon.segments.create({"name": "Pro customers", "conditions": conditions})
 
 `contacts.import_csv(data, column_map=…, on_conflict="skip")` imports a CSV (bytes or str). A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `status_reason`. See [Broadcasts](https://postilon.com/docs/broadcasts).
 
+## Template editor in your product
+
+On a Scale plan, let one of your own customers edit a template inside your product. Make a session on your server and show its `url` in an iframe ([guide](https://postilon.com/docs/embedded-editor)):
+
+```python
+session = postilon.templates.create_editor_session("tmpl_…", {
+    "origins": ["https://app.acme.com"],
+    "customer": "shop_1",
+})
+```
+
 ## Automations and events
 
 Send a custom event when something happens in your app; every active [automation](https://postilon.com/docs/automations) on it starts a run for the contact. An idempotency key built from your own record makes a retry start nothing more for 24 hours:
