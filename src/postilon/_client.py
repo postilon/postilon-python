@@ -536,7 +536,7 @@ class Suppressions(_Resource):
         ``suppression.added`` events are sent."""
         fields = {name: value for name, value in (("reason", reason), ("stream", stream)) if value is not None}
         content = file.encode("utf-8") if isinstance(file, str) else file
-        form = _multipart(cast(Dict[str, str], fields), filename, content)
+        form = _multipart(fields, filename, content)
         return cast(SuppressionImport, self._t.request("POST", "/v1/suppressions/import", form=form))
 
     def export_csv(self) -> str:
