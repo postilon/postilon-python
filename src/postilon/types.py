@@ -430,9 +430,20 @@ class DmarcReport(TypedDict):
     """The senders with most messages first, at most 100."""
 
 
+class DnsProblem(TypedDict):
+    """A mistake in a DNS record, in ``dns_verification["problems"]`` while a domain is not verified."""
+
+    record: Literal["dkim", "return_path", "dmarc"]
+    code: Literal["name_doubled", "wrong_name", "wrong_value", "value_cut", "value_quoted", "not_a_cname"]
+    message: str
+    """What is wrong and how to correct it."""
+
+
 class DomainVerification(TypedDict):
     domain: Domain
     dns_verification: Dict[str, Any]
+    """Which records were found in DNS and, while the domain is not verified, ``problems``: a list of
+    ``DnsProblem``. A record that DNS does not have at all is not listed."""
 
 
 class TrackingDomain(TypedDict, total=False):
@@ -768,6 +779,16 @@ class Suppression(TypedDict, total=False):
     created_at: str
 
 
+class SuppressionImport(TypedDict):
+    rows: int
+    """Rows in the file, without the header."""
+    added: int
+    existing: int
+    """Rows already on the list, or repeated in the file."""
+    invalid: int
+    """Rows without a valid address."""
+
+
 class _CreateSuppressionRequired(TypedDict):
     email_address: str
 
@@ -992,6 +1013,8 @@ class Webhook(TypedDict, total=False):
     """Events are collected for a few seconds and sent as a list of up to 100 in one request."""
     header_names: List[str]
     """The names of the headers you add to its requests, sorted. Their values are not shown again."""
+    old_secret_expires_at: str
+    """Until when requests are signed with the old secret too, after ``rotate_secret``; absent otherwise."""
     failing_since: str
     """When the endpoint's current run of failed deliveries began; absent after a ``2xx``.
     Postilon turns it off after three days."""

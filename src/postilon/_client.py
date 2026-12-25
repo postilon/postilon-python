@@ -84,6 +84,7 @@ from .types import (
     SendEventResponse,
     Stream,
     Suppression,
+    SuppressionImport,
     EditorSession,
     Template,
     TemplateVersion,
@@ -116,7 +117,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.25.0"
+USER_AGENT = "postilon-python/1.26.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -330,6 +331,16 @@ class Emails(_Resource):
         """A queued or scheduled email; fails with ``409 cannot_cancel`` once delivery started."""
         return cast(Email, self._t.request("POST", f"/v1/emails/{_id(email_id)}/cancel"))
 
+    def resend(
+        self, email_id: str, *, to: Optional[Union[str, Sequence[str]]] = None, idempotency_key: Optional[str] = None
+    ) -> SendEmailResponse:
+        """``POST /v1/emails/{id}/resend``: sends an email again, as a new email with the same content, to
+        the same people or to those in ``to``. For email sent through the API or SMTP whose content is
+        still stored; fails with ``409 cannot_resend`` while it waits to be sent."""
+        body: Dict[str, Any] = {} if to is None else {"to": to if isinstance(to, str) else list(to)}
+        path = f"/v1/emails/{_id(email_id)}/resend"
+        return cast(SendEmailResponse, self._t.request("POST", path, body=body, idempotency_key=idempotency_key))
+
     def check(self, params: CheckEmailParams) -> EmailCheck:
         """``POST /v1/emails/check``: looks for problems in an email without sending it, and opens its
         links. At most 20 a minute."""
@@ -502,12 +513,36 @@ class Files(_Resource):
 
 
 class Suppressions(_Resource):
-    def list(self, *, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
-        return cast(ListPage, self._t.request("GET", "/v1/suppressions", query={"limit": limit, "offset": offset}))
+    def list(self, *, q: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> ListPage:
+        """``q`` finds the addresses that contain a text."""
+        return cast(ListPage, self._t.request("GET", "/v1/suppressions", query={"q": q, "limit": limit, "offset": offset}))
 
     def create(self, params: CreateSuppressionParams) -> Suppression:
         """``reason`` defaults to ``manual``; without ``stream`` the address is suppressed in every stream."""
         return cast(Suppression, self._t.request("POST", "/v1/suppressions", body=params))
+
+    def import_csv(
+        self,
+        file: Union[bytes, str],
+        *,
+        filename: str = "suppressions.csv",
+        reason: Optional[Literal["hard_bounce", "complaint", "unsubscribe", "manual"]] = None,
+        stream: Optional[str] = None,
+    ) -> SuppressionImport:
+        """``POST /v1/suppressions/import``: adds the addresses of a CSV, all or nothing. Of its columns,
+        ``email`` is needed, and ``reason`` and ``stream`` are read; a file with only addresses, one on
+        each line, needs no header row. The arguments ``reason`` (``manual`` by default) and ``stream``
+        are for rows that have none. Addresses already on the list stay as they are, and no
+        ``suppression.added`` events are sent."""
+        fields = {name: value for name, value in (("reason", reason), ("stream", stream)) if value is not None}
+        content = file.encode("utf-8") if isinstance(file, str) else file
+        form = _multipart(cast(Dict[str, str], fields), filename, content)
+        return cast(SuppressionImport, self._t.request("POST", "/v1/suppressions/import", form=form))
+
+    def export_csv(self) -> str:
+        """``GET /v1/suppressions/export.csv``: every suppression as CSV text, oldest first, with the columns
+        an import reads."""
+        return cast(bytes, self._t.request("GET", "/v1/suppressions/export.csv", raw=True)).decode("utf-8")
 
     def delete(self, suppression_id: str) -> Deleted:
         """Removes a suppression (``sup_…``), so the address can be sent to again."""
@@ -531,6 +566,12 @@ class Webhooks(_Resource):
     def delete(self, webhook_id: str) -> Deleted:
         return cast(Deleted, self._t.request("DELETE", f"/v1/webhooks/{_id(webhook_id)}"))
 
+    def rotate_secret(self, webhook_id: str, *, keep_old_hours: Optional[int] = None) -> Webhook:
+        """Gives the endpoint a new ``signing_secret``. The old one signs too for ``keep_old_hours`` (0 to 24,
+        24 by default), so you can put the new one in place without refusing a request."""
+        body = {} if keep_old_hours is None else {"keep_old_hours": keep_old_hours}
+        return cast(Webhook, self._t.request("POST", f"/v1/webhooks/{_id(webhook_id)}/rotate-secret", body=body))
+
     def test(self, webhook_id: str) -> WebhookDelivery:
         """Sends a ``webhook.test`` event to the endpoint."""
         return cast(WebhookDelivery, self._t.request("POST", f"/v1/webhooks/{_id(webhook_id)}/test"))
@@ -540,11 +581,21 @@ class Webhooks(_Resource):
         return cast(Dict[str, List[str]], self._t.request("GET", "/v1/webhooks/events"))
 
     def list_deliveries(
-        self, *, webhook_id: Optional[str] = None, limit: Optional[int] = None, offset: Optional[int] = None
+        self,
+        *,
+        webhook_id: Optional[str] = None,
+        status: Optional[Literal["pending", "delivered", "failed"]] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
     ) -> ListPage:
-        """Recent deliveries, optionally of one endpoint (``webhook_id``)."""
-        query: Query = {"webhook_id": webhook_id, "limit": limit, "offset": offset}
+        """Recent deliveries, optionally of one endpoint (``webhook_id``) or with one ``status``."""
+        query: Query = {"webhook_id": webhook_id, "status": status, "limit": limit, "offset": offset}
         return cast(ListPage, self._t.request("GET", "/v1/webhooks/deliveries", query=query))
+
+    def replay_failed(self, webhook_id: str) -> Dict[str, int]:
+        """Queues the endpoint's failed deliveries again, the oldest first and at most 10,000 in one call;
+        ``queued`` in the answer says how many. Test events stay failed."""
+        return cast(Dict[str, int], self._t.request("POST", f"/v1/webhooks/{_id(webhook_id)}/replay-failed"))
 
     def replay_delivery(self, delivery_id: str) -> WebhookDelivery:
         """Sends a delivery again, as a new delivery."""

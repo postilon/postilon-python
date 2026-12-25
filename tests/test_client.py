@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.25.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.26.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -198,6 +198,7 @@ class ClientTest(unittest.TestCase):
             (lambda: c.files.list(), "GET", "/v1/files", None),
             (lambda: c.files.delete("file_1"), "DELETE", "/v1/files/file_1", None),
             (lambda: c.suppressions.list(offset=100), "GET", "/v1/suppressions?offset=100", None),
+            (lambda: c.suppressions.list(q="@acme.com", limit=10), "GET", "/v1/suppressions?q=%40acme.com&limit=10", None),
             (lambda: c.suppressions.create({"email_address": "jane@example.com"}), "POST", "/v1/suppressions", {"email_address": "jane@example.com"}),
             (lambda: c.suppressions.create({"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}), "POST", "/v1/suppressions", {"email_address": "jane@example.com", "reason": "unsubscribe", "stream": "newsletter"}),
             (lambda: c.suppressions.delete("sup_1"), "DELETE", "/v1/suppressions/sup_1", None),
@@ -210,6 +211,12 @@ class ClientTest(unittest.TestCase):
             (lambda: c.webhooks.test("wh_1"), "POST", "/v1/webhooks/wh_1/test", None),
             (lambda: c.webhooks.list_event_types(), "GET", "/v1/webhooks/events", None),
             (lambda: c.webhooks.list_deliveries(webhook_id="wh_1"), "GET", "/v1/webhooks/deliveries?webhook_id=wh_1", None),
+            (lambda: c.webhooks.list_deliveries(webhook_id="wh_1", status="failed"), "GET", "/v1/webhooks/deliveries?webhook_id=wh_1&status=failed", None),
+            (lambda: c.webhooks.replay_failed("wh_1"), "POST", "/v1/webhooks/wh_1/replay-failed", None),
+            (lambda: c.webhooks.rotate_secret("wh_1"), "POST", "/v1/webhooks/wh_1/rotate-secret", {}),
+            (lambda: c.webhooks.rotate_secret("wh_1", keep_old_hours=0), "POST", "/v1/webhooks/wh_1/rotate-secret", {"keep_old_hours": 0}),
+            (lambda: c.emails.resend("msg_1"), "POST", "/v1/emails/msg_1/resend", {}),
+            (lambda: c.emails.resend("msg_1", to="jane@example.com"), "POST", "/v1/emails/msg_1/resend", {"to": "jane@example.com"}),
             (lambda: c.webhooks.replay_delivery("whd_1"), "POST", "/v1/webhooks/deliveries/whd_1/replay", None),
             (lambda: c.streams.list(), "GET", "/v1/streams", None),
             (lambda: c.streams.create({"name": "receipts", "description": "Order receipts"}), "POST", "/v1/streams", {"name": "receipts", "description": "Order receipts"}),
@@ -478,6 +485,16 @@ class MarketingTest(unittest.TestCase):
         [call] = self.api.calls
         self.assertIn(b'name="file"; filename="contacts.csv"', call["body"])
         self.assertNotIn(b"column_map", call["body"])
+
+    def test_suppressions_as_csv(self) -> None:
+        imported = {"rows": 1, "added": 1, "existing": 0, "invalid": 0}
+        self.api.respond = lambda call: json_response(200, imported)
+        self.assertEqual(self.client.suppressions.import_csv("email\njane@example.com\n", reason="hard_bounce"), imported)
+        [call] = self.api.calls
+        self.assertEqual((call["method"], call["path"]), ("POST", "/v1/suppressions/import"))
+        self.assertIn(b'name="file"; filename="suppressions.csv"', call["body"])
+        self.assertIn(b'name="reason"\r\n\r\nhard_bounce\r\n', call["body"])
+        self.assertNotIn(b'name="stream"', call["body"])
 
     def test_marketing_errors(self) -> None:
         cases: List[Tuple[int, str, Callable[[], Any]]] = [
