@@ -117,7 +117,7 @@ from .types import (
 )
 
 DEFAULT_BASE_URL = "https://api.postilon.com"
-USER_AGENT = "postilon-python/1.26.0"
+USER_AGENT = "postilon-python/1.27.0"
 
 Query = Dict[str, Union[str, int, None]]
 
@@ -294,6 +294,7 @@ class Emails(_Resource):
         days: Optional[int] = None,
         tag: Optional[str] = None,
         template_id: Optional[str] = None,
+        recipient: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
         tz: Optional[str] = None,
@@ -301,7 +302,8 @@ class Emails(_Resource):
         """``GET /v1/emails``, newest first. ``q`` searches the subject, ID, sender and recipients;
         ``source`` is ``api`` or ``smtp``; ``stream`` keeps emails sent in that stream; ``api_key_id``
         keeps emails sent with that API key; ``days`` keeps emails from the last N days;
-        ``tag`` keeps one tag, as ``name:value`` or a name; ``template_id`` one template's emails.
+        ``tag`` keeps one tag, as ``name:value`` or a name; ``template_id`` one template's emails;
+        ``recipient`` emails to that address (the first one in ``to``).
         ``from_`` and ``to`` keep emails created from and up to a day (``YYYY-MM-DD``, both included);
         ``tz`` is their IANA time zone (default UTC)."""
         query: Query = {
@@ -315,6 +317,7 @@ class Emails(_Resource):
             "days": days,
             "tag": tag,
             "template_id": template_id,
+            "recipient": recipient,
             "from": from_,
             "to": to,
             "tz": tz,
@@ -374,6 +377,7 @@ class Emails(_Resource):
         days: Optional[int] = None,
         tag: Optional[str] = None,
         template_id: Optional[str] = None,
+        recipient: Optional[str] = None,
         from_: Optional[str] = None,
         to: Optional[str] = None,
         tz: Optional[str] = None,
@@ -389,6 +393,7 @@ class Emails(_Resource):
             "days": days,
             "tag": tag,
             "template_id": template_id,
+            "recipient": recipient,
             "from": from_,
             "to": to,
             "tz": tz,
@@ -967,6 +972,12 @@ class Broadcasts(_Resource):
         """The broadcast's emails (``BroadcastRecipient``) and their status."""
         query: Query = {"status": status, "limit": limit, "offset": offset}
         return cast(ListPage, self._t.request("GET", f"/v1/broadcasts/{_id(broadcast_id)}/recipients", query=query))
+
+    def export_recipients_csv(self, broadcast_id: str) -> str:
+        """``GET /v1/broadcasts/{id}/recipients/export.csv``: every email of the broadcast as CSV text, with
+        when it was delivered, first opened and first clicked."""
+        path = f"/v1/broadcasts/{_id(broadcast_id)}/recipients/export.csv"
+        return cast(bytes, self._t.request("GET", path, raw=True)).decode("utf-8")
 
 
 class Automations(_Resource):

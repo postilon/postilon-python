@@ -349,6 +349,8 @@ class Domain(TypedDict, total=False):
     verified_elsewhere: bool
     """Another workspace has this domain verified. It moves here once this workspace's records replace
     theirs in DNS and ``domains.verify`` finds them. On a single domain that is not verified yet."""
+    dkim_missing_since: str
+    """Since when DNS has not had the DKIM record of this verified domain; absent while the record is there."""
     verified_at: str
     created_at: str
 
@@ -1013,6 +1015,8 @@ class Webhook(TypedDict, total=False):
     """Events are collected for a few seconds and sent as a list of up to 100 in one request."""
     header_names: List[str]
     """The names of the headers you add to its requests, sorted. Their values are not shown again."""
+    streams: List[str]
+    """The streams whose email events it gets; empty for every stream."""
     old_secret_expires_at: str
     """Until when requests are signed with the old secret too, after ``rotate_secret``; absent otherwise."""
     failing_since: str
@@ -1036,6 +1040,9 @@ class CreateWebhookParams(_CreateWebhookRequired, total=False):
     """``True`` collects events for up to 5 seconds and posts a list of up to 100 events in one request."""
     headers: Dict[str, str]
     """Up to 10 headers for every request to the endpoint, such as ``{"DD-API-KEY": "…"}``. Kept encrypted."""
+    streams: List[str]
+    """Get the events of email in these streams only. Leave out for every stream; events about anything
+    else are not affected."""
 
 
 class UpdateWebhookParams(TypedDict, total=False):
@@ -1047,6 +1054,8 @@ class UpdateWebhookParams(TypedDict, total=False):
     headers: Dict[str, Optional[str]]
     """Headers to add or replace, by name; ``None`` removes one. The others stay. A ``url`` with
     another host needs every value again."""
+    streams: List[str]
+    """An empty list is every stream."""
 
 
 class WebhookDelivery(TypedDict, total=False):
@@ -1920,6 +1929,18 @@ class ContentTranslation(_ContentTranslationRequired, total=False):
     design: Optional[Dict[str, Any]]
 
 
+class BroadcastApproval(TypedDict):
+    """Whether another Owner or Admin approved the broadcast in the dashboard; a change of it starts over."""
+
+    status: Literal["needed", "requested", "approved"]
+    """The broadcast can be sent once it is ``approved``."""
+    requested_by: str
+    """Email address; empty until then, as ``approved_by``."""
+    requested_at: Optional[str]
+    approved_by: str
+    approved_at: Optional[str]
+
+
 Broadcast = TypedDict(
     "Broadcast",
     {
@@ -1945,13 +1966,15 @@ Broadcast = TypedDict(
         "created_at": str,
         "updated_at": str,
         "stats": BroadcastStats,
+        "approval": Optional[BroadcastApproval],
     },
     total=False,
 )
 """A marketing email to a segment. Lists leave out the content. ``status_reason`` says why a
 scheduled broadcast went back to draft unsent (``card_required``, ``contacts_over_limit`` or
 ``marketing_limit_reached``), or why a sent A/B test's winner did not go to the rest of the segment,
-and is empty otherwise; ``stats`` is set once it was sent."""
+and is empty otherwise; ``stats`` is set once it was sent. ``approval`` is ``None`` unless the workspace
+requires approval of broadcasts, or the broadcast got it."""
 
 UpdateBroadcastParams = TypedDict(
     "UpdateBroadcastParams",

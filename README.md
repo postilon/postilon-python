@@ -227,7 +227,7 @@ postilon.segments.preview(conditions)["contact_count"]  # how many match now
 postilon.segments.create({"name": "Pro customers", "conditions": conditions})
 ```
 
-`contacts.import_csv(data, column_map=…, on_conflict="skip")` imports a CSV (bytes or str). A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `status_reason`. See [Broadcasts](https://postilon.com/docs/broadcasts).
+`broadcasts.export_recipients_csv(id)` returns every email of a broadcast as CSV text, with when it was delivered, opened and clicked. `contacts.import_csv(data, column_map=…, on_conflict="skip")` imports a CSV (bytes or str). A scheduled broadcast that the plan no longer allows when its time comes goes back to draft with `status_reason`. See [Broadcasts](https://postilon.com/docs/broadcasts).
 
 ## Template editor in your product
 

@@ -90,7 +90,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(call["headers"]["authorization"], f"Bearer {KEY}")
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertEqual(call["headers"]["idempotency-key"], "receipt-order-123")
-        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.26.0")
+        self.assertEqual(call["headers"]["user-agent"], "postilon-python/1.27.0")
         self.assertEqual(call["body"], params)
 
     def test_batch_validation_and_idempotency_key(self) -> None:
@@ -126,8 +126,11 @@ class ClientTest(unittest.TestCase):
         [call] = self.api.calls
         self.assertEqual((call["method"], call["raw_path"], call["body"]), ("GET", "/v1/emails/export.csv", None))
 
-        self.client.emails.export_csv(status="bounced", tag="category:receipt", template_id="tmpl_1")
-        self.assertEqual(self.api.calls[1]["query"], {"status": "bounced", "tag": "category:receipt", "template_id": "tmpl_1"})
+        self.client.emails.export_csv(status="bounced", tag="category:receipt", template_id="tmpl_1", recipient="jane@example.com")
+        self.assertEqual(self.api.calls[1]["query"], {"status": "bounced", "tag": "category:receipt", "template_id": "tmpl_1", "recipient": "jane@example.com"})
+
+        self.assertEqual(self.client.broadcasts.export_recipients_csv("bc_1"), csv)
+        self.assertEqual(self.api.calls[2]["raw_path"], "/v1/broadcasts/bc_1/recipients/export.csv")
 
     def test_list_events(self) -> None:
         self.client.emails.list_events(after="cur_1", type="email.delivered,email.bounced", limit=1000)
